@@ -4,6 +4,7 @@ import { db } from "@/lib/db";
 import { num } from "@/lib/utils";
 import { EmptyState, PageHeader } from "@/components/ui/misc";
 import { PoList } from "./po-list";
+import HighrisePurchaseOrders from "@/components/highrise/HighrisePurchaseOrders";
 
 export const metadata = { title: "Purchase Orders" };
 
@@ -33,8 +34,16 @@ export default async function PurchaseOrdersPage() {
   }));
   return (
     <div>
-      <PageHeader title="Purchase Orders" description={`${project.name} — generated from approved quotations. Draft → Approved → Sent → Accepted → Delivered → Closed.`} />
-      <PoList rows={rows} />
+      <PageHeader title="Purchase Orders" description="Live from Highrise ERP — refreshed automatically every few minutes." />
+      <HighrisePurchaseOrders defaultProject={project.name} />
+      {/* POs raised through this app's RFQ → approval flow keep their own list (detail pages, deliveries, GRN). */}
+      {rows.length > 0 && (
+        <div className="mt-8">
+          <h2 className="mb-1 text-base font-semibold text-ink">Created in this app</h2>
+          <p className="mb-3 text-sm text-muted">{project.name} — generated from approved quotations. Draft → Approved → Sent → Accepted → Delivered → Closed.</p>
+          <PoList rows={rows} />
+        </div>
+      )}
     </div>
   );
 }

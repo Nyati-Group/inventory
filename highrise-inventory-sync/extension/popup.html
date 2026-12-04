@@ -1,0 +1,59 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font: 13px/1.4 system-ui, sans-serif; width: 360px; margin: 0; color: #0f172a; }
+  header { padding: 12px 14px; background: #0f2a5c; color: #fff; }
+  header h1 { font-size: 14px; margin: 0; }
+  section { padding: 10px 14px; border-bottom: 1px solid #e2e8f0; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+  .OK { background: #dcfce7; color: #166534; } .RUNNING { background: #dbeafe; color: #1e40af; }
+  .ERROR, .SESSION_EXPIRED, .NO_TAB, .NEW { background: #fee2e2; color: #991b1b; }
+  label { display: block; margin: 6px 0 2px; font-weight: 600; font-size: 12px; }
+  input { width: 100%; box-sizing: border-box; padding: 5px 7px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 12px; }
+  .row { display: flex; gap: 8px; } .row > div { flex: 1; }
+  button { padding: 6px 10px; border-radius: 6px; border: 1px solid #cbd5e1; background: #fff; cursor: pointer; font-size: 12px; }
+  button.primary { background: #1d4ed8; color: #fff; border-color: #1d4ed8; }
+  .muted { color: #64748b; font-size: 11px; }
+  pre { max-height: 120px; overflow: auto; background: #f8fafc; padding: 6px; font-size: 11px; margin: 6px 0 0; white-space: pre-wrap; }
+  details summary { cursor: pointer; font-weight: 600; }
+</style>
+</head>
+<body>
+<header><h1>Highrise Live Sync</h1></header>
+
+<section>
+  <div>Status: <span id="state" class="pill NEW">not set up</span></div>
+  <div id="message" class="muted"></div>
+  <div class="muted" id="last"></div>
+  <div style="margin-top:8px; display:flex; gap:6px;">
+    <button class="primary" id="runQuick">Sync now</button>
+    <button id="runDeep">Refresh 30 days</button>
+    <button id="runBackfill">Full backfill</button>
+  </div>
+  <pre id="log"></pre>
+</section>
+
+<section>
+  <label>Hub URL (Apps Script web app, ends in /exec)</label>
+  <input id="hubUrl" placeholder="https://script.google.com/macros/s/…/exec">
+  <label>Write secret (same as WRITE_SECRET in the hub)</label>
+  <input id="writeSecret" type="password">
+  <div class="row">
+    <div><label>Quick sync every (min)</label><input id="quickMinutes" type="number" min="3"></div>
+    <div><label>Keep last (days)</label><input id="lookbackDays" type="number" min="7"></div>
+  </div>
+  <label><input id="enabled" type="checkbox" style="width:auto"> Sync on (runs while Chrome is open)</label>
+  <details style="margin-top:6px">
+    <summary>Highrise filters</summary>
+    <p class="muted">Defaults: RE Library, all 4 projects, all statuses, all 3 PO types. If a new project is added in Highrise, open PO Browse in the Highrise tab and click "Read from PO Browse".</p>
+    <label>Library ID</label><input id="libraryId">
+    <label>Project IDs (comma separated)</label><input id="projectIds">
+    <button id="detect">Read from PO Browse</button> <span id="detectMsg" class="muted"></span>
+  </details>
+  <div style="margin-top:10px"><button class="primary" id="save">Save</button> <span id="saveMsg" class="muted"></span></div>
+</section>
+<script src="popup.js"></script>
+</body>
+</html>
