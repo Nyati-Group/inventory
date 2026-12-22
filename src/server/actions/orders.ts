@@ -2,12 +2,12 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { db } from "@/lib/db";
-import { requireRole } from "@/lib/auth";
+import { db, notDeleted } from "@/lib/db";
+import { requireRole, getUser } from "@/lib/auth";
 import { assertProjectAccess } from "@/lib/project-context";
 import { audit } from "@/lib/audit";
 import { saveFile, validateUpload, guessMime } from "@/lib/storage";
-import { sendPo, addDeliveryUpdate, recordGrn, renderPo } from "@/lib/services/orders";
+import { sendPo, addDeliveryUpdate, recordGrn, renderPo, poRateContext, createManualPo, approveManualPo } from "@/lib/services/orders";
 import { run } from "../action-result";
 
 async function poFor(poId: string, user: Awaited<ReturnType<typeof requireRole>>) {
@@ -82,6 +82,19 @@ const GrnSchema = z.object({
   packagingOk: z.boolean(),
   testCertProvided: z.boolean(),
   qcNotes: z.string().optional(),
+  inspection: z
+    .object({
+      qualityResult: z.enum(["PASS", "MINOR", "FAIL"]),
+      gtnNo: z.string().max(60).optional(),
+      vehicleNo: z.string().max(20).optional(),
+      pucValid: z.boolean(),
+      vehicleFitnessValid: z.boolean(),
+      drivingLicenceValid: z.boolean(),
+      ewayBillValid: z.boolean(),
+      fastagValid: z.boolean(),
+      remarks: z.string().max(500).optional(),
+    })
+    .optional(),
 });
 
 /** Multipart: "data" (JSON) + challan / cert / photos files. */
@@ -106,12 +119,14 @@ export async function recordGrnAction(fd: FormData) {
         remarks: d.remarks,
         items: d.items.filter((i) => i.deliveredQty > 0),
         qc: { specMatch: d.specMatch, noDamage: d.noDamage, packagingOk: d.packagingOk, testCertProvided: d.testCertProvided, certKey: cert, photoKeys: photos, notes: d.qcNotes },
+        inspection: d.inspection,
       },
       user,
     );
     revalidatePath(`/purchase-orders/${d.poId}`);
     revalidatePath("/deliveries");
     revalidatePath("/procurement");
+    revalidatePath("/vendor-ratings");
     return { id: grn.id, number: grn.number };
   });
 }
@@ -125,6 +140,74 @@ export async function resolveReturn(returnId: string, status: "REPLACED" | "CRED
     await audit(user, "ReturnRequest", returnId, status, { before: { status: r.status }, projectId: r.po.projectId });
     revalidatePath(`/purchase-orders/${r.poId}`);
     revalidatePath("/deliveries");
+    return undefined;
+  });
+}
+
+// ─────────────────────────── Manual PO (no RFQ) ───────────────────────────
+
+/** Rate context shown while raising a PO: last PO rate (same project + material), estimate rate, last Highrise PO. */
+export async function getPoRateContext(projectId: string, materialId: string) {
+  return run(async () => {
+    const user = await getUser();
+    if (!user) throw new Error("Not signed in");
+    await assertProjectAccess(user, projectId);
+    return poRateContext(projectId, materialId);
+  });
+}
+
+/** Vendors and materials for the New PO form. */
+export async function getPoFormOptions(projectId: string) {
+  return run(async () => {
+    const user = await requireRole("PROCUREMENT_MANAGER");
+    await assertProjectAccess(user, projectId);
+    const [project, vendors, stock] = await Promise.all([
+      db.project.findUniqueOrThrow({ where: { id: projectId }, select: { id: true, name: true, siteAddress: true } }),
+      db.vendor.findMany({ where: { deletedAt: notDeleted, status: { not: "BLACKLISTED" } }, select: { id: true, name: true, city: true, paymentTerms: true, creditDays: true, projects: { where: { projectId }, select: { id: true } } }, orderBy: { name: "asc" } }),
+      db.materialProjectStock.findMany({ where: { projectId, material: { deletedAt: notDeleted } }, select: { material: { select: { id: true, name: true, code: true, unit: true, gstPercent: true } } } }),
+    ]);
+    return {
+      project,
+      vendors: vendors.map((v) => ({ id: v.id, name: v.name, city: v.city, paymentTerms: v.paymentTerms, creditDays: v.creditDays, inProject: v.projects.length > 0 })).sort((a, b) => Number(b.inProject) - Number(a.inProject) || a.name.localeCompare(b.name)),
+      materials: stock.map((s) => s.material).sort((a, b) => a.name.localeCompare(b.name)),
+    };
+  });
+}
+
+const ManualPo = z.object({
+  projectId: z.string(),
+  vendorId: z.string().min(1, "Choose a vendor"),
+  materialId: z.string().min(1, "Choose a material"),
+  quantity: z.coerce.number().positive("Quantity must be more than 0"),
+  unitRate: z.coerce.number().positive("Rate must be more than 0"),
+  gstPercent: z.coerce.number().min(0).max(28),
+  freight: z.coerce.number().min(0).default(0),
+  expectedDeliveryDate: z.coerce.date(),
+  deliveryAddress: z.string().min(5, "Delivery address is required"),
+  paymentTerms: z.string().max(200).default(""),
+  creditDays: z.coerce.number().int().min(0).max(365).default(0),
+  notes: z.string().max(2000).optional(),
+});
+
+export async function createManualPurchaseOrder(input: z.input<typeof ManualPo>) {
+  return run(async () => {
+    const user = await requireRole("PROCUREMENT_MANAGER");
+    const d = ManualPo.parse(input);
+    await assertProjectAccess(user, d.projectId);
+    if (d.expectedDeliveryDate < new Date(new Date().toDateString())) throw new Error("Delivery date cannot be in the past");
+    const po = await createManualPo(d, user);
+    revalidatePath("/purchase-orders");
+    return { id: po.id, number: po.number };
+  });
+}
+
+export async function approvePurchaseOrder(poId: string) {
+  return run(async () => {
+    const user = await requireRole("APPROVER");
+    await poFor(poId, user);
+    await approveManualPo(poId, user);
+    revalidatePath(`/purchase-orders/${poId}`);
+    revalidatePath("/purchase-orders");
     return undefined;
   });
 }

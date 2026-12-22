@@ -1,5 +1,6 @@
 import { headers } from "next/headers";
 import { rfqVendorByToken, portalState, recordOpen } from "@/lib/services/vendor-portal";
+import { latestRoundForVendor } from "@/lib/services/negotiation";
 import { signedUrl } from "@/lib/storage";
 import { num, qty, fmtDate, fmtDateTime } from "@/lib/utils";
 import { Card, StatusBadge, Badge } from "@/components/ui/misc";
@@ -24,6 +25,9 @@ export default async function VendorRfqPage({ params }: { params: { token: strin
   const state = portalState(rv);
   const item = rv.rfq.items[0];
   const attachments = (rv.rfq.attachments as { name: string; key: string }[]) ?? [];
+  const round = await latestRoundForVendor(rv.id);
+  const latestVersion = rv.quotation?.versions[0]?.versionNo ?? 0;
+  const roundPending = round && (round.versionNo ?? 0) >= latestVersion;
 
   return (
     <div className="space-y-4">
@@ -63,6 +67,28 @@ export default async function VendorRfqPage({ params }: { params: { token: strin
             ))}
           </ul>
           {state === "open" && <p className="mt-2 text-xs text-muted">You can submit a revised quotation below until the deadline. The latest version is the one evaluated.</p>}
+        </Card>
+      )}
+
+      {round && (
+        <Card title={roundPending ? `NYATI's response to your quotation (round ${round.roundNo})` : `Our last response (round ${round.roundNo}) — you have since revised your quotation`}>
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead><tr><th className="th">Item</th><th className="th">Your quote</th><th className="th">Our response</th><th className="th">Comment</th></tr></thead>
+              <tbody>
+                {round.fields.map((f) => (
+                  <tr key={f.key}>
+                    <td className="td font-medium">{f.label}</td>
+                    <td className="td">{f.quoted}</td>
+                    <td className="td"><Badge tone={f.status === "ACCEPTED" ? "success" : f.status === "REJECTED" ? "danger" : "warning"}>{f.status === "ACCEPTED" ? "Accepted" : f.status === "REJECTED" ? "Not acceptable" : `Counter-offer: ${f.counter ?? ""}`}</Badge></td>
+                    <td className="td text-muted">{f.comment}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {round.message && <p className="mt-2 text-sm">“{round.message}”</p>}
+          {roundPending && state === "open" && <p className="mt-2 text-xs text-muted">Please submit a revised quotation below for the items we could not accept. Accepted items can stay as they are.</p>}
         </Card>
       )}
 

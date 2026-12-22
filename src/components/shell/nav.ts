@@ -1,5 +1,5 @@
 import {
-  ShoppingCart,
+  CalendarRange,
   FileText,
   ClipboardList,
   Truck,
@@ -7,6 +7,7 @@ import {
   Star,
   BarChart3,
   FolderCog,
+  MessagesSquare,
   Settings,
   type LucideIcon,
 } from "lucide-react";
@@ -20,7 +21,7 @@ export interface NavItem {
 
 /** Sidebar order is fixed by the spec (§2). */
 export const NAV: NavItem[] = [
-  { href: "/procurement", label: "Procurement", icon: ShoppingCart },
+  { href: "/procurement", label: "Planning", icon: CalendarRange },
   { href: "/rfqs", label: "RFQs & Quotations", icon: FileText },
   { href: "/purchase-orders", label: "Purchase Orders", icon: ClipboardList },
   { href: "/deliveries", label: "Deliveries & GRN", icon: Truck },
@@ -28,6 +29,7 @@ export const NAV: NavItem[] = [
   { href: "/vendor-ratings", label: "Vendor Ratings", icon: Star },
   { href: "/reports", label: "Reports", icon: BarChart3 },
   { href: "/project-settings", label: "Project Settings", icon: FolderCog },
+  { href: "/chatbot", label: "Chatbot", icon: MessagesSquare },
   { href: "/system-settings", label: "System Settings", icon: Settings, adminOnly: true },
 ];
 

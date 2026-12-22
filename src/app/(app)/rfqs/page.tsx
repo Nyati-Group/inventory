@@ -1,5 +1,5 @@
 import { requireUser } from "@/lib/auth";
-import { currentProject } from "@/lib/project-context";
+import { projectScope } from "@/lib/project-context";
 import { db } from "@/lib/db";
 import { num } from "@/lib/utils";
 import { EmptyState, PageHeader } from "@/components/ui/misc";
@@ -9,16 +9,16 @@ export const metadata = { title: "RFQs & Quotations" };
 
 export default async function RfqsPage({ searchParams }: { searchParams: { tab?: string } }) {
   const user = await requireUser();
-  const { project } = await currentProject(user);
-  if (!project) return <EmptyState title="No project selected" />;
+  const { ids, label } = await projectScope(user);
+  if (!ids.length) return <EmptyState title="No project selected" />;
   const [rfqs, approvals] = await Promise.all([
     db.rFQ.findMany({
-      where: { projectId: project.id },
+      where: { projectId: { in: ids } },
       include: { items: { include: { material: true } }, vendors: { select: { status: true } }, comparisonRuns: { where: { isLatest: true }, select: { recommendedVendorId: true, scores: { select: { vendorId: true, landedCost: true, rank: true } } } }, quotations: { select: { activeVersion: { select: { parseStatus: true } } } } },
       orderBy: { createdAt: "desc" },
     }),
     db.approvalRequest.findMany({
-      where: { projectId: project.id, status: "PENDING" },
+      where: { projectId: { in: ids }, status: "PENDING" },
       include: { rfq: { include: { items: { include: { material: true } } } }, steps: { include: { approver: { select: { name: true, id: true } } }, orderBy: { level: "asc" } }, requestedBy: { select: { name: true } } },
       orderBy: { createdAt: "desc" },
     }),
@@ -64,7 +64,7 @@ export default async function RfqsPage({ searchParams }: { searchParams: { tab?:
   });
   return (
     <div>
-      <PageHeader title="RFQs & Quotations" description={`${project.name} — track invitations, parsed quotations, comparisons and approvals.`} />
+      <PageHeader title="RFQs & Quotations" description={`${label} — track invitations, parsed quotations, comparisons and approvals.`} />
       <RfqList rows={rows} approvals={approvalRows} tab={searchParams.tab ?? "all"} />
     </div>
   );

@@ -4,6 +4,9 @@ import { processEmailQueue } from "./email/service";
 import { sendRfqReminders, closeExpiredRfqs } from "./services/rfq";
 import { processQuotationVersion } from "./quotation/process";
 import { notifyRoles } from "./notifications";
+import { syncHighrise } from "./highrise/service";
+import { planningRows, SAFETY_DAYS } from "./planning";
+import { quarterlyReportJob } from "./services/rating";
 
 /** DB-backed job queue. Swap for BullMQ/Redis when running multiple app instances. */
 export async function enqueueJob(type: string, payload: Record<string, unknown>, opts: { runAt?: Date; dedupeKey?: string } = {}) {
@@ -122,6 +125,37 @@ async function deadlineAndDelayAlerts() {
   }
 }
 
+/**
+ * TAT-based reorder alerts: stock + pending deliveries cover fewer days than the average delivery time (TAT) plus a
+ * safety margin → notify procurement to reorder now. Once per material per project per week. Runs at most hourly.
+ */
+let lastTatRun = 0;
+async function tatReorderAlerts() {
+  if (Date.now() - lastTatRun < 3600_000) return 0;
+  lastTatRun = Date.now();
+  const projects = await db.project.findMany({ where: { deletedAt: notDeleted }, select: { id: true } });
+  const rows = (await planningRows(projects.map((p) => p.id))).filter(
+    (r) => (r.stock > 0 || r.reorderLevel > 0) && r.daysOfCover !== null && r.daysOfCover <= r.tat.days + SAFETY_DAYS && r.recommended[30] > 0,
+  );
+  if (!rows.length) return 0;
+  const week = Math.floor(Date.now() / (7 * 86_400_000));
+  const fresh = await claimNotices(rows.map((r) => `tat-reorder:${r.projectId}:${r.materialId}:${week}`));
+  const todo = rows.filter((r) => fresh.has(`tat-reorder:${r.projectId}:${r.materialId}:${week}`));
+  if (!todo.length) return 0;
+  const materials = new Map((await db.material.findMany({ where: { id: { in: todo.map((r) => r.materialId) } }, select: { id: true, name: true, unit: true } })).map((m) => [m.id, m]));
+  for (const r of todo) {
+    const m = materials.get(r.materialId);
+    if (!m) continue;
+    await notifyRoles(r.projectId, ["PROCUREMENT_MANAGER"], {
+      type: "REORDER_TAT",
+      title: `Reorder ${m.name} now`,
+      body: `Stock + pending cover ~${Math.floor(r.daysOfCover ?? 0)} days; delivery takes ~${r.tat.days} days. Recommended order: ${r.recommended[30]} ${m.unit} (next 30 days).`,
+      link: `/procurement?lowStock=1`,
+    });
+  }
+  return todo.length;
+}
+
 let running = false;
 /** One sweep of all background work. Called every minute by instrumentation and by /api/cron. */
 export async function runDueJobs() {
@@ -134,6 +168,9 @@ export async function runDueJobs() {
       reminders: await sendRfqReminders(),
       closed: await closeExpiredRfqs(),
       lowStock: await lowStockAlerts(),
+      highrise: await syncHighrise().then((r) => (r ? { rows: r.rows, changed: r.changedLines, receipts: r.receipts } : null)).catch((e) => ({ error: (e as Error).message })),
+      reorder: await tatReorderAlerts().catch(() => 0),
+      quarterlyReport: await quarterlyReportJob().catch((e) => ({ error: (e as Error).message })),
     };
     await deadlineAndDelayAlerts();
     return out;

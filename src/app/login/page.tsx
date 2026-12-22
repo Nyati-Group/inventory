@@ -10,10 +10,9 @@ export const dynamic = "force-dynamic";
 export default async function LoginPage() {
   if (await getUser()) redirect("/procurement");
   // The page must render even when the database is unreachable, so the problem is visible instead of a crash.
-  let demoMode = false;
   let dbError = false;
   try {
-    demoMode = (await getSettings()).demoMode;
+    await getSettings();
   } catch (e) {
     dbError = true;
     console.error("[login] database unreachable:", (e as Error).message);
@@ -32,7 +31,7 @@ export default async function LoginPage() {
         <div className="card p-6">
           <h1 className="text-lg font-semibold">Sign in to Procurement</h1>
           <p className="mb-4 text-sm text-muted">Use your NYATI account.</p>
-          <LoginForm demoMode={demoMode} />
+          <LoginForm />
         </div>
       </div>
     </main>

@@ -1,7 +1,7 @@
 // Branded HTML emails (inline styles for client compatibility). NYATI blue palette.
 import { appUrl } from "../tokens";
 
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+export const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
 
 export function layout(title: string, body: string) {
   return `<!doctype html><html><body style="margin:0;background:#F6F8FB;font-family:Inter,Segoe UI,Arial,sans-serif;color:#0F172A">

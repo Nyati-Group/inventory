@@ -10,8 +10,8 @@ export const metadata = { title: "Project Settings" };
 
 export default async function ProjectSettingsPage({ searchParams }: { searchParams: { tab?: string } }) {
   const user = await requireUser();
-  const { project } = await currentProject(user);
-  if (!project) return <EmptyState title="No project selected" />;
+  const { project, all } = await currentProject(user);
+  if (!project) return all ? <EmptyState title="Select a single project" description="Project settings (vendor book, approval rules, scoring weights) apply to one project. Pick a project from the selector at the top." /> : <EmptyState title="No project selected" />;
   const [book, allVendors, categories, materials, approvers, rules] = await Promise.all([
     db.projectVendor.findMany({ where: { projectId: project.id }, include: { vendor: { include: { categories: { include: { category: true } } } } }, orderBy: { vendor: { name: "asc" } } }),
     db.vendor.findMany({ where: { deletedAt: notDeleted }, select: { id: true, name: true, city: true }, orderBy: { name: "asc" } }),

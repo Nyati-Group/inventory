@@ -90,7 +90,7 @@ export const ROLE_LABEL: Record<Role, string> = {
   ADMIN: "Admin",
   PROCUREMENT_MANAGER: "Procurement Manager",
   APPROVER: "Approver",
-  SITE_ENGINEER: "Site / Store Engineer",
+  SITE_ENGINEER: "Site Supervisor / Store Engineer",
 };
 
 /** Capability map used by the UI to hide controls (server actions re-check with requireRole). */
@@ -99,6 +99,10 @@ export const CAN = {
   approve: ["ADMIN", "APPROVER"] as Role[],
   manageStock: ["ADMIN", "PROCUREMENT_MANAGER", "SITE_ENGINEER"] as Role[],
   receiveGoods: ["ADMIN", "SITE_ENGINEER", "PROCUREMENT_MANAGER"] as Role[],
+  /** Supervisor delivery checks (vendor rating) */
+  inspect: ["ADMIN", "SITE_ENGINEER", "PROCUREMENT_MANAGER"] as Role[],
+  createPo: ["ADMIN", "PROCUREMENT_MANAGER"] as Role[],
+  approvePo: ["ADMIN", "APPROVER"] as Role[],
   manageVendors: ["ADMIN", "PROCUREMENT_MANAGER"] as Role[],
   manageProject: ["ADMIN", "PROCUREMENT_MANAGER"] as Role[],
   admin: ["ADMIN"] as Role[],

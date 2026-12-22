@@ -13,6 +13,7 @@ import { Field, Input, Textarea, Select } from "@/components/ui/form";
 import { resendRfqEmail, regenerateVendorLink, extendDeadline, sendNegotiation, cancelRfq, reparseQuotation, enterQuotationForVendor, decideApproval } from "@/server/actions/rfq";
 import { cn, fmtDateTime, inr, qty } from "@/lib/utils";
 import { Comparison, type ComparisonProps } from "./comparison";
+import { NegotiationTab, NegotiateDialog, type Trail } from "./negotiation-tab";
 
 export type VendorRow = {
   id: string;
@@ -86,6 +87,7 @@ export function RfqDetail(p: {
   canManage: boolean;
   canDecide: boolean;
   audit: { id: string; at: string; actor: string; action: string; entity: string }[];
+  trails: Trail[];
 }) {
   const responded = p.vendors.filter((v) => v.status === "RESPONDED").length;
   const review = p.vendors.filter((v) => v.quotation?.active?.parseStatus === "NEEDS_REVIEW").length;
@@ -94,15 +96,19 @@ export function RfqDetail(p: {
       <TabsList>
         <TabsTrigger value="vendors">Vendors & delivery ({p.vendors.length})</TabsTrigger>
         <TabsTrigger value="quotations">Quotations ({responded}){review ? ` · ${review} to review` : ""}</TabsTrigger>
+        <TabsTrigger value="negotiation">Negotiation{p.trails.some((t) => t.rounds) ? ` (${p.trails.reduce((s, t) => s + t.rounds, 0)})` : ""}</TabsTrigger>
         <TabsTrigger value="comparison">Comparison</TabsTrigger>
         <TabsTrigger value="approval">Approval{p.approvals.some((a) => a.status === "PENDING") ? " •" : ""}</TabsTrigger>
         <TabsTrigger value="activity">Activity</TabsTrigger>
       </TabsList>
       <TabsContent value="vendors">
-        <VendorsTab {...p} />
+        <VendorsTab {...p} trails={p.trails} />
       </TabsContent>
       <TabsContent value="quotations">
         <QuotationsTab {...p} />
+      </TabsContent>
+      <TabsContent value="negotiation">
+        <NegotiationTab trails={p.trails} unit={p.rfq.unit} canNegotiate={p.canManage && !["ORDERED", "CANCELLED", "APPROVED"].includes(p.rfq.status)} />
       </TabsContent>
       <TabsContent value="comparison">
         <Comparison {...p.comparison} rfq={p.rfq} vendors={p.vendors} canManage={p.canManage} />
@@ -143,12 +149,12 @@ function useAct() {
   return { pending, act };
 }
 
-function VendorsTab({ rfq, vendors, canManage }: { rfq: RfqLite; vendors: VendorRow[]; canManage: boolean }) {
+function VendorsTab({ rfq, vendors, canManage, trails }: { rfq: RfqLite; vendors: VendorRow[]; canManage: boolean; trails: Trail[] }) {
   const { pending, act } = useAct();
   const [regen, setRegen] = React.useState<VendorRow | null>(null);
   const [regenResend, setRegenResend] = React.useState(true);
   const [extend, setExtend] = React.useState(false);
-  const [negotiate, setNegotiate] = React.useState<VendorRow | null>(null);
+  const [negotiate, setNegotiate] = React.useState<Trail | null>(null);
   const [enter, setEnter] = React.useState<VendorRow | null>(null);
   const [cancel, setCancel] = React.useState(false);
   const [reason, setReason] = React.useState("");
@@ -213,8 +219,8 @@ function VendorsTab({ rfq, vendors, canManage }: { rfq: RfqLite; vendors: Vendor
                       {["QUEUED", "FAILED", "SENT", "OPENED", "NO_RESPONSE"].includes(v.status) && (
                         <Button size="sm" variant="ghost" loading={pending} onClick={() => act(() => resendRfqEmail(v.id), `Email re-sent to ${v.name}`)}><MailPlus className="h-4 w-4" /> Resend</Button>
                       )}
-                      {v.status === "RESPONDED" && open && (
-                        <Button size="sm" variant="ghost" onClick={() => setNegotiate(v)}><MessageSquare className="h-4 w-4" /> Negotiate</Button>
+                      {v.status === "RESPONDED" && !["ORDERED", "CANCELLED", "APPROVED"].includes(rfq.status) && trails.some((t) => t.rfqVendorId === v.id) && (
+                        <Button size="sm" variant="ghost" onClick={() => setNegotiate(trails.find((t) => t.rfqVendorId === v.id) ?? null)}><MessageSquare className="h-4 w-4" /> Negotiate</Button>
                       )}
                       {open && v.status !== "DECLINED" && (
                         <Button size="sm" variant="ghost" onClick={() => setEnter(v)} title="Record a quotation received by email/phone"><ClipboardEdit className="h-4 w-4" /> Enter quote</Button>
@@ -253,16 +259,7 @@ function VendorsTab({ rfq, vendors, canManage }: { rfq: RfqLite; vendors: Vendor
           </form>
         </DialogContent>
       </Dialog>
-      <Dialog open={!!negotiate} onOpenChange={(o) => !o && setNegotiate(null)}>
-        <DialogContent title={`Negotiate with ${negotiate?.name}`} description="Sent through the same secure portal link; a revised quotation re-triggers scoring.">
-          <form action={(fd) => act(() => sendNegotiation(negotiate!.id, String(fd.get("message"))), "Counter-request sent", () => setNegotiate(null))} className="space-y-3">
-            <Field label="Message">
-              <Textarea name="message" rows={4} defaultValue={`Thank you for your offer. Our target landed price is lower than your current quote, and we need delivery by the required date. Can you improve your price and/or delivery commitment?`} />
-            </Field>
-            <div className="flex justify-end"><Button type="submit" loading={pending}>Send counter-request</Button></div>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <NegotiateDialog trail={negotiate} onClose={() => setNegotiate(null)} />
       <Dialog open={!!enter} onOpenChange={(o) => !o && setEnter(null)}>
         <DialogContent title={`Enter quotation for ${enter?.name}`} description="Paste the quotation received by email or phone. It is parsed and compared like a portal submission (marked as buyer-entered).">
           <form action={(fd) => { fd.set("rfqVendorId", enter!.id); act(() => enterQuotationForVendor(fd), "Quotation recorded and parsed", () => setEnter(null)); }} className="space-y-3">

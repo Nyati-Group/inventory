@@ -1,26 +1,28 @@
-import { requireUser } from "@/lib/auth";
-import { currentProject } from "@/lib/project-context";
+import { requireUser, can } from "@/lib/auth";
+import { projectScope } from "@/lib/project-context";
 import { db } from "@/lib/db";
 import { num } from "@/lib/utils";
 import { EmptyState, PageHeader } from "@/components/ui/misc";
 import { PoList } from "./po-list";
+import { NewPoButton } from "./new-po-dialog";
 import HighrisePurchaseOrders from "@/components/highrise/HighrisePurchaseOrders";
 
 export const metadata = { title: "Purchase Orders" };
 
 export default async function PurchaseOrdersPage() {
   const user = await requireUser();
-  const { project } = await currentProject(user);
-  if (!project) return <EmptyState title="No project selected" />;
+  const { project, projects, ids, all, label } = await projectScope(user);
+  if (!ids.length) return <EmptyState title="No project selected" />;
   const pos = await db.purchaseOrder.findMany({
-    where: { projectId: project.id },
-    include: { vendor: { select: { name: true } }, items: { include: { material: { select: { name: true } } } }, rfq: { select: { number: true } } },
+    where: { projectId: { in: ids } },
+    include: { vendor: { select: { name: true } }, project: { select: { name: true } }, items: { include: { material: { select: { name: true } } } }, rfq: { select: { number: true } } },
     orderBy: { createdAt: "desc" },
   });
   const rows = pos.map((p) => ({
     id: p.id,
     number: p.number,
     vendor: p.vendor.name,
+    project: p.project.name,
     material: p.items[0]?.material.name ?? "",
     quantity: num(p.items[0]?.quantity),
     received: num(p.items[0]?.acceptedQty),
@@ -29,21 +31,23 @@ export default async function PurchaseOrdersPage() {
     status: p.status,
     expected: (p.promisedDeliveryDate ?? p.expectedDeliveryDate).toISOString(),
     late: !["DELIVERED", "CLOSED", "CANCELLED"].includes(p.status) && (p.promisedDeliveryDate ?? p.expectedDeliveryDate) < new Date(),
-    rfq: p.rfq?.number ?? null,
+    rfq: p.rfq?.number ?? (p.source === "MANUAL" ? "Direct PO" : null),
     createdAt: p.createdAt.toISOString(),
   }));
+  const drafts = rows.filter((r) => r.status === "DRAFT").length;
   return (
     <div>
-      <PageHeader title="Purchase Orders" description="Live from Highrise ERP — refreshed automatically every few minutes." />
-      <HighrisePurchaseOrders defaultProject={project.name} />
-      {/* POs raised through this app's RFQ → approval flow keep their own list (detail pages, deliveries, GRN). */}
-      {rows.length > 0 && (
-        <div className="mt-8">
-          <h2 className="mb-1 text-base font-semibold text-ink">Created in this app</h2>
-          <p className="mb-3 text-sm text-muted">{project.name} — generated from approved quotations. Draft → Approved → Sent → Accepted → Delivered → Closed.</p>
-          <PoList rows={rows} />
-        </div>
-      )}
+      <PageHeader
+        title="Purchase Orders"
+        description={`${label} — live from Highrise ERP, plus POs raised in this app.`}
+        actions={can(user, "createPo") && <NewPoButton projects={projects.map((p) => ({ id: p.id, name: p.name }))} defaultProjectId={project?.id ?? null} />}
+      />
+      <HighrisePurchaseOrders defaultProject={all ? undefined : project?.name} />
+      <div className="mt-8">
+        <h2 className="mb-1 text-base font-semibold text-ink">Created in this app{drafts ? ` · ${drafts} awaiting approval` : ""}</h2>
+        <p className="mb-3 text-sm text-muted">From approved quotations or raised directly with New PO. Draft → Approved → Sent → Accepted → Delivered → Closed.</p>
+        <PoList rows={rows} showProject={all} />
+      </div>
     </div>
   );
 }

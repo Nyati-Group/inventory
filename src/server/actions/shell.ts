@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { db, notDeleted, unset } from "@/lib/db";
 import { getUser, requireRole } from "@/lib/auth";
-import { PROJECT_COOKIE, assertProjectAccess } from "@/lib/project-context";
+import { PROJECT_COOKIE, ALL_PROJECTS, assertProjectAccess } from "@/lib/project-context";
 import { audit } from "@/lib/audit";
 import { geocode } from "@/lib/geo";
 import { run } from "../action-result";
@@ -14,7 +14,7 @@ export async function selectProject(projectId: string) {
   return run(async () => {
     const user = await getUser();
     if (!user) throw new Error("Not signed in");
-    await assertProjectAccess(user, projectId);
+    if (projectId !== ALL_PROJECTS) await assertProjectAccess(user, projectId);
     cookies().set(PROJECT_COOKIE, projectId, { httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 24 * 365 });
     await db.user.update({ where: { id: user.id }, data: { lastProjectId: projectId } });
     revalidatePath("/", "layout");

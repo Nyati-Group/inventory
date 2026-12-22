@@ -11,7 +11,8 @@ import { nextPoNumber, nextGrnNumber } from "../numbering";
 import { audit } from "../audit";
 import { notifyRoles } from "../notifications";
 import { emailRfqVendor } from "./rfq";
-import { computeRatingForPo } from "./rating";
+import { recordInspection } from "./rating";
+import type { QualityResult } from "../engine/rating";
 import type { SessionUser } from "../auth";
 
 type Actor = SessionUser | { label: string };
@@ -226,6 +227,18 @@ export interface GrnInput {
   remarks?: string;
   items: { poItemId: string; deliveredQty: number; acceptedQty: number; rejectionReason?: string }[];
   qc: { specMatch: boolean; noDamage: boolean; packagingOk: boolean; testCertProvided: boolean; certKey?: string; photoKeys: string[]; notes?: string };
+  /** Site supervisor's 4-pointer vendor check (quality / environmental / legal / delivery). */
+  inspection?: {
+    qualityResult: QualityResult;
+    gtnNo?: string;
+    vehicleNo?: string;
+    pucValid: boolean;
+    vehicleFitnessValid: boolean;
+    drivingLicenceValid: boolean;
+    ewayBillValid: boolean;
+    fastagValid: boolean;
+    remarks?: string;
+  };
 }
 
 export async function recordGrn(input: GrnInput, user: SessionUser) {
@@ -300,18 +313,154 @@ export async function recordGrn(input: GrnInput, user: SessionUser) {
       relatedId: grn.id,
       projectId: po.projectId,
     });
+  if (input.inspection)
+    await recordInspection(user, {
+      ...input.inspection,
+      vendorId: po.vendorId,
+      projectId: po.projectId,
+      poId: po.id,
+      grnId: grn.id,
+      material: po.items.map((i) => i.description).filter(Boolean).join(", ") || null,
+      expectedDate: po.promisedDeliveryDate ?? po.expectedDeliveryDate,
+      receivedDate: input.receivedAt,
+    });
   await tryClosePo(po.id);
   return grn;
 }
 
 // ─────────────────────────── Closing ───────────────────────────
 
-/** A PO closes once the full quantity has been received and accepted at GRN. Closing triggers the vendor rating. */
+/** A PO closes once the full quantity has been received and accepted at GRN. (Vendor rating comes from the supervisor's check at each GRN.) */
 export async function tryClosePo(poId: string) {
   const po = await db.purchaseOrder.findUniqueOrThrow({ where: { id: poId } });
   if (po.status !== "DELIVERED") return false;
   await db.purchaseOrder.update({ where: { id: po.id }, data: { status: "CLOSED", closedAt: new Date() } });
   await audit({ label: "system" }, "PurchaseOrder", po.id, "CLOSED", { before: { status: "DELIVERED" }, after: { status: "CLOSED" }, projectId: po.projectId });
-  await computeRatingForPo(po.id);
   return true;
+}
+
+// ─────────────────────────── Manual purchase orders ───────────────────────────
+
+/**
+ * What the buyer should see while raising a PO for a material on a project:
+ * the last PO rate for the same project + material, the last rate on any project, the estimate (BOQ) rate,
+ * and the last Highrise PO (Highrise gives quantities, not rates).
+ */
+export async function poRateContext(projectId: string, materialId: string) {
+  const [sameProject, anyProject, estimate, highrise, orderedApp, material] = await Promise.all([
+    db.rateHistory.findFirst({ where: { projectId, materialId }, orderBy: { date: "desc" }, include: { vendor: { select: { name: true } } } }),
+    db.rateHistory.findFirst({ where: { materialId, NOT: { projectId } }, orderBy: { date: "desc" }, include: { vendor: { select: { name: true } }, project: { select: { name: true } } } }),
+    db.materialEstimate.findUnique({ where: { projectId_materialId: { projectId, materialId } } }),
+    db.highrisePOLine.findMany({ where: { projectId, materialId, status: { notIn: ["Cancelled", "Token"] } }, orderBy: { poDate: "desc" }, select: { poNo: true, poDate: true, supplier: true, qtyOrdered: true, status: true } }),
+    db.pOItem.aggregate({ where: { materialId, po: { projectId, status: { notIn: ["CANCELLED", "DRAFT"] } } }, _sum: { quantity: true } }),
+    db.material.findUniqueOrThrow({ where: { id: materialId }, select: { name: true, unit: true, gstPercent: true } }),
+  ]);
+  const orderedToDate = highrise.reduce((s, l) => s + l.qtyOrdered, 0) + num(orderedApp._sum.quantity);
+  return {
+    material,
+    lastSameProject: sameProject ? { rate: num(sameProject.rate), date: sameProject.date.toISOString(), vendor: sameProject.vendor.name, poNumber: sameProject.poNumber, qty: num(sameProject.qty) } : null,
+    lastAnyProject: anyProject ? { rate: num(anyProject.rate), date: anyProject.date.toISOString(), vendor: anyProject.vendor.name, poNumber: anyProject.poNumber, project: anyProject.project.name } : null,
+    estimate: estimate ? { rate: estimate.estimatedRate, qty: estimate.estimatedQty, note: estimate.note } : null,
+    lastHighrise: highrise[0] ? { poNo: highrise[0].poNo, date: highrise[0].poDate?.toISOString() ?? null, supplier: highrise[0].supplier, qty: highrise[0].qtyOrdered, status: highrise[0].status } : null,
+    orderedToDate,
+  };
+}
+
+export interface ManualPoInput {
+  projectId: string;
+  vendorId: string;
+  materialId: string;
+  quantity: number;
+  unitRate: number;
+  gstPercent: number;
+  freight: number;
+  expectedDeliveryDate: Date;
+  deliveryAddress: string;
+  paymentTerms: string;
+  creditDays: number;
+  notes?: string;
+}
+
+/** A PO raised directly (no RFQ). Saved as DRAFT; an approver must approve it before it can be sent. */
+export async function createManualPo(input: ManualPoInput, user: SessionUser) {
+  const [project, material, vendor] = await Promise.all([
+    db.project.findUniqueOrThrow({ where: { id: input.projectId } }),
+    db.material.findUniqueOrThrow({ where: { id: input.materialId } }),
+    db.vendor.findUniqueOrThrow({ where: { id: input.vendorId } }),
+  ]);
+  if (vendor.status === "BLACKLISTED") throw new Error(`${vendor.name} is blacklisted`);
+  const settings = await getSettings();
+  const subtotal = round2(input.quantity * input.unitRate);
+  const gst = round2((subtotal * input.gstPercent) / 100);
+  const freight = round2(input.freight);
+  const po = await db.$transaction(async (tx) => {
+    const number = await nextPoNumber(project.code, tx);
+    const created = await tx.purchaseOrder.create({
+      data: {
+        number,
+        projectId: project.id,
+        vendorId: vendor.id,
+        status: "DRAFT",
+        source: "MANUAL",
+        notes: input.notes?.trim() || null,
+        subtotal,
+        gstTotal: gst,
+        freight,
+        total: round2(subtotal + gst + freight),
+        paymentTerms: input.paymentTerms || vendor.paymentTerms || "As agreed",
+        creditDays: input.creditDays,
+        expectedDeliveryDate: input.expectedDeliveryDate,
+        deliveryAddress: input.deliveryAddress,
+        terms: settings.poTerms,
+        createdById: user.id,
+        items: {
+          create: {
+            materialId: material.id,
+            description: `${material.name}${material.spec ? ` — ${material.spec}` : ""}`,
+            quantity: input.quantity,
+            unit: material.unit,
+            unitRate: input.unitRate,
+            gstPercent: input.gstPercent,
+            amount: subtotal,
+          },
+        },
+      },
+    });
+    await tx.projectVendor.upsert({ where: { projectId_vendorId: { projectId: project.id, vendorId: vendor.id } }, create: { projectId: project.id, vendorId: vendor.id }, update: {} });
+    await audit(user, "PurchaseOrder", created.id, "CREATED", { after: { number, total: created.total, vendorId: vendor.id, source: "MANUAL" }, projectId: project.id }, tx);
+    return created;
+  });
+  await notifyRoles(project.id, ["APPROVER"], {
+    type: "APPROVAL",
+    title: `PO ${po.number} needs approval`,
+    body: `${vendor.name} · ${material.name} · ${inr(num(po.total))}`,
+    link: `/purchase-orders/${po.id}`,
+  });
+  return po;
+}
+
+/** Approve a manual draft PO: records the purchase rate (rate history / last rate) and renders the PDF. */
+export async function approveManualPo(poId: string, user: SessionUser) {
+  const po = await db.purchaseOrder.findUniqueOrThrow({ where: { id: poId }, include: { items: true } });
+  if (po.status !== "DRAFT") throw new Error(`Only draft POs can be approved (this one is ${po.status})`);
+  if (po.createdById === user.id && user.role !== "ADMIN") throw new Error("A PO must be approved by someone other than its creator");
+  await db.$transaction(async (tx) => {
+    await tx.purchaseOrder.update({ where: { id: po.id }, data: { status: "APPROVED", approvedById: user.id, approvedAt: new Date() } });
+    for (const i of po.items) {
+      const rate = num(i.unitRate);
+      await tx.rateHistory.create({ data: { projectId: po.projectId, materialId: i.materialId, vendorId: po.vendorId, poId: po.id, poNumber: po.number, qty: num(i.quantity), rate, date: new Date() } });
+      await tx.materialProjectStock.upsert({
+        where: { projectId_materialId: { projectId: po.projectId, materialId: i.materialId } },
+        create: { projectId: po.projectId, materialId: i.materialId, lastRate: rate, lastRateAt: new Date() },
+        update: { lastRate: rate, lastRateAt: new Date() },
+      });
+      await tx.vendorMaterial.upsert({
+        where: { vendorId_materialId: { vendorId: po.vendorId, materialId: i.materialId } },
+        create: { vendorId: po.vendorId, materialId: i.materialId, lastRate: rate },
+        update: { lastRate: rate },
+      });
+    }
+    await audit(user, "PurchaseOrder", po.id, "APPROVED", { before: { status: "DRAFT" }, after: { status: "APPROVED" }, projectId: po.projectId }, tx);
+  });
+  await renderPo(po.id);
 }

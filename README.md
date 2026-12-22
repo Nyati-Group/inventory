@@ -1,14 +1,14 @@
 # NYATI Procurement & Inventory Automation
 
-Project-based buying cycle for NYATI: **material need â†’ RFQ â†’ vendor quotations (text / PDF / Word) â†’ automatic extraction & comparison â†’ recommendation â†’ multi-level approval â†’ purchase order â†’ delivery â†’ GRN & inspection â†’ automatic 5-pointer vendor rating** that feeds the next recommendation. Everything is scoped to the project selected in the top bar.
+Project-based buying cycle for NYATI: **material need → RFQ → vendor quotations (text / PDF / Word) → automatic extraction & comparison → recommendation → multi-level approval → purchase order → delivery → GRN & inspection → site supervisor's 4-pointer vendor rating** that feeds the next recommendation. Purchase orders and receipts from **Highrise ERP** are imported automatically and drive the planning (stock, pending deliveries, delivery TAT, 30/60/90-day forecast). Everything is scoped to the project selected in the top bar, or to **All projects** combined.
 
-Stack: Next.js 14 (App Router) Â· TypeScript Â· Tailwind Â· Radix primitives Â· TanStack Table Â· Recharts Â· react-hook-form + zod Â· **MongoDB + Prisma** Â· NextAuth (credentials, roles) Â· pdf-lib / docxtemplater Â· pdfjs-dist + mammoth Â· **Google Gemini** (structured JSON output) Â· Nodemailer / Resend.
+Stack: Next.js 14 (App Router) · TypeScript · Tailwind · Radix primitives · TanStack Table · Recharts · react-hook-form + zod · **MongoDB + Prisma** · NextAuth (credentials, roles) · pdf-lib / docxtemplater · pdfjs-dist + mammoth · **Google Gemini** (structured JSON output) · Nodemailer / Resend.
 
 ---
 
 ## Quick start
 
-Requires **Node â‰¥ 22.3** and a **MongoDB replica set**: MongoDB Atlas (any tier, including the free one) or the Docker Compose file in this repo. Prisma needs a replica set because it uses transactions.
+Requires **Node ≥ 22.3** and a **MongoDB replica set**: MongoDB Atlas (any tier, including the free one) or the Docker Compose file in this repo. Prisma needs a replica set because it uses transactions.
 
 1. `cp .env.example .env`, then set:
    ```
@@ -22,7 +22,7 @@ Requires **Node â‰¥ 22.3** and a **MongoDB replica set**: MongoDB Atlas (any
    npm run db:seed      # creates collections + indexes (prisma db push) and loads demo data
    npm run dev          # http://localhost:3000
    ```
-   `npm run db:seed` **wipes the database** before loading demo data. For a fresh production database, run `npm run db:push` instead (indexes only) and create the first admin user (see *Going live*).
+   `npm run db:seed` **wipes the database** before loading demo data. For a fresh production database, run `npm run db:push` (collections + indexes) and then `npm run setup-db -- admin@nyati.in "Full Name" "a-strong-password"`: it creates the company, categories, RFQ template and the admin login, and imports Highrise POs (projects, vendors and materials are created from them). Safe to re-run.
 
 `MONGODB_URI` and `MONGODB_DB` are combined into Prisma's connection string by `src/lib/mongo-url.ts`. If you prefer a single `DATABASE_URL` that already contains the database name, that works too.
 
@@ -33,12 +33,12 @@ Requires **Node â‰¥ 22.3** and a **MongoDB replica set**: MongoDB Atlas (any
 | admin@nyati.in | Admin (everything, System Settings) |
 | buyer@nyati.in | Procurement Manager |
 | approver@nyati.in | Approver: Project Head (level 1, all amounts) |
-| finance@nyati.in | Approver: Finance (level 2, â‰¥ â‚¹5 L) |
+| finance@nyati.in | Approver: Finance (level 2, ≥ ₹5 L) |
 | site@nyati.in | Site / Store Engineer |
 
 ### Seed data
 
-1 company Â· 3 projects (Pune, Bengaluru, Navi Mumbai) Â· 25 materials Â· 12 vendors with per-project distances Â· 12 months of purchase-rate history Â· 38 closed orders with GRNs and 5-pointer ratings Â· 2 live RFQs with quotations submitted as **typed text, PDF and DOCX** (parsed by the job runner about 10 s after the app starts) Â· one accepted PO in transit, ready for a GRN Â· low-stock materials.
+1 company · 3 projects (Pune, Bengaluru, Navi Mumbai) · 25 materials · 12 vendors with per-project distances · 12 months of purchase-rate history · 38 closed orders with GRNs and 5-pointer ratings · 2 live RFQs with quotations submitted as **typed text, PDF and DOCX** (parsed by the job runner about 10 s after the app starts) · one accepted PO in transit, ready for a GRN · low-stock materials.
 
 ---
 
@@ -54,7 +54,7 @@ Vendors never log in. Each vendor gets a private link:
 **For links to work from outside your office you need:**
 
 1. **A public HTTPS address** for the app (for example `https://procure.nyati.in`), set as `APP_URL` and `NEXTAUTH_URL`. Set `VENDOR_PORTAL_URL` only if vendors should use a different public address. While the address is `localhost`, the app shows a warning next to every link, because vendors can't open it.
-2. **Email sending** (SMTP or Resend) with demo mode switched off, so links reach vendors automatically. You can also copy a link or share it on **WhatsApp** from the RFQ page (*Vendors & delivery* tab) and the PO page. WhatsApp sharing uses the vendor's WhatsApp/phone number from the vendor master.
+2. **Email sending** (Resend or SMTP), so links reach vendors automatically. You can also copy a link or share it on **WhatsApp** from the RFQ page (*Vendors & delivery* tab) and the PO page. WhatsApp sharing uses the vendor's WhatsApp/phone number from the vendor master.
 3. **A stable `NEXTAUTH_SECRET`.** It encrypts the stored copy of each link (so reminders can re-send it) and signs file downloads. Changing it breaks links that were already sent.
 4. Paths `/vendor/*`, `/api/vendor/*` and `/api/files` must stay publicly reachable (the middleware already allows them). Everything else needs a login.
 
@@ -64,17 +64,18 @@ Vendors never log in. Each vendor gets a private link:
 
 ## Demo walkthrough
 
-Demo mode is on: **no email leaves the app**. Emails appear in **Demo Outbox** (envelope icon in the top bar), and every vendor link is also on the RFQ page.
+Emails are really sent (Resend/SMTP); delivery status is visible per vendor on the RFQ page, and every vendor link is also there to copy or share on WhatsApp.
 
-1. Sign in as `buyer@nyati.in`. On **Procurement**, low-stock rows are red and a banner offers one-click RFQs.
-2. Click **RFQ** on a material â†’ quantity is pre-filled â†’ **Next**. Vendors are sorted by fit (distance and lead-time feasibility plus rating) â†’ **Preview RFQ PDF** â†’ **Send RFQ**.
-3. **Open RFQ** â†’ *Vendors & delivery* shows per-vendor status with **Open vendor portal**, **Copy link**, **WhatsApp** and **New link** for each vendor.
+1. Sign in as `buyer@nyati.in`. On **Planning**, each material shows stock, pending deliveries, delivery TAT, the need for the next 30/60/90 days and the recommended order quantity. Rows to reorder are red and a banner offers one-click RFQs. Choose **All projects** in the top bar to see everything combined.
+2. Click **RFQ** on a material → the RFQ shows the material's stock, pending deliveries and forecast in every project, with the recommended total → **Next**. Vendors are sorted by fit (distance and lead-time feasibility plus rating) → **Preview RFQ PDF** → **Send RFQ**.
+3. **Open RFQ** → *Vendors & delivery* shows per-vendor status with **Open vendor portal**, **Copy link**, **WhatsApp** and **New link** for each vendor.
 4. In the vendor portal, submit a quote by typing text, uploading a PDF, or uploading a Word file; revise it, or decline.
 5. **Quotations** tab: extracted fields, confidence, deviations and revision history. Low-confidence quotes go to a side-by-side **Needs review** screen.
-6. **Comparison** tab: the recommendation with an explanation, the runner-up, "Why not the cheapest?", a split-order suggestion, what-if weights and charts â†’ **Send for approval**.
-7. Approve as `approver@nyati.in`, then `finance@nyati.in` (orders â‰¥ â‚¹5 L). This creates the **PO**, and the other vendors get a "not selected" email.
-8. On the PO: **Send PO to vendor** â†’ open the vendor PO link â†’ **Accept** and post dispatch details â†’ **Record GRN**. Accepted quantity is added to stock; rejected quantity raises a return request.
-9. When the full quantity has been accepted, the PO **closes automatically** and the **5-pointer rating** is computed. **Vendor Ratings** shows the league table, breakdowns, trends, and an audited Â±1â˜… override. The new rating changes the next RFQ's vendor ordering and comparison scores.
+6. **Negotiation** tab: accept, reject or counter each quoted field (rate, freight, delivery, payment terms…) with a comment; the vendor gets the table by email and revises through the same link. The trail shows the first offer, every round and every revision.
+7. **Comparison** tab: the recommendation with an explanation, the runner-up, "Why not the cheapest?", a split-order suggestion, what-if weights and charts → **Send for approval**.
+8. Approve as `approver@nyati.in`, then `finance@nyati.in` (orders ≥ ₹5 L). This creates the **PO**, and the other vendors get a "not selected" email. A PO can also be raised directly with **Purchase Orders → New PO** (shows the last PO rate and the estimate rate for the same project and material); it is saved as a draft and an approver approves it.
+9. On the PO: **Send PO to vendor** → open the vendor PO link → **Accept** and post dispatch details → **Record GRN** with the site supervisor's vendor check. Accepted quantity is added to stock; rejected quantity raises a return request.
+10. **Vendor Ratings** shows the league table, the quarterly report (emailed to admins at the start of every quarter) and the quarter-to-quarter trend. **Deliveries & GRN → Ordered vs delivered** compares quantity to be delivered with quantity actually delivered, for Highrise and app POs.
 
 The same flow runs as an automated test: `npm run test:flow` (against the database in `.env`; it adds records, so use a demo database).
 
@@ -90,8 +91,9 @@ The same flow runs as an automated test: `npm run test:flow` (against the databa
 | `npm run db:up` | local MongoDB replica set via Docker |
 | `npm run db:studio` | Prisma Studio (browse data) |
 | `npm run create-admin -- <email> "<name>" "<password>"` | create or reset an admin user |
+| `npm run setup-db -- <email> "<name>" "<password>"` | fresh database: base records + admin + first Highrise import |
 | `npm test` | unit tests: scoring, rating, landed cost, units, extraction, MongoDB URL, vendor links |
-| `npm run test:flow` | end-to-end service flow (RFQ â†’ â€¦ â†’ rating) against the seeded database |
+| `npm run test:flow` | end-to-end service flow (RFQ → … → rating) against the seeded database |
 | `npm run test:e2e` | Playwright browser smoke test (`npx playwright install chromium` first) |
 
 ---
@@ -106,10 +108,10 @@ See `.env.example`.
 | `NEXTAUTH_SECRET`, `NEXTAUTH_URL` | sessions; the secret also encrypts vendor-link copies and signs file URLs | required |
 | `APP_URL` | public address used in emails | falls back to `NEXTAUTH_URL` |
 | `VENDOR_PORTAL_URL`, `VENDOR_LINK_GRACE_HOURS`, `VENDOR_PO_LINK_DAYS` | vendor links (see above) | `APP_URL`, 24 h, 120 days |
-| `DEMO_MODE` | initial demo-mode value (toggle later in System Settings) | `true` |
-| `EMAIL_PROVIDER` = `smtp` \| `resend`, `EMAIL_FROM`, `SMTP_*`, `RESEND_API_KEY` | outgoing email | failures are logged and retried |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` (default `gemini-3.8-flash`) | quotation reading (text, PDF, scanned PDFs, photos), auto-filling the vendor quote form on upload, live market-rate search, and the NYATI Copilot chat (bottom-right; answers procurement questions from live data, declines unrelated topics) | rule-based extractor; scanned PDFs and photos go to manual review |
-| `MAPS_PROVIDER` = `google` \| `ors` \| `haversine`, `GOOGLE_MAPS_API_KEY`, `ORS_API_KEY` | geocoding + driving distance | straight-line distance Ã— 1.3 road factor |
+| `EMAIL_PROVIDER` = `smtp` \| `resend`, `EMAIL_FROM`, `SMTP_*`, `RESEND_API_KEY` | outgoing email (Resend is used automatically when `RESEND_API_KEY` is set) | failures are logged and retried |
+| `HIGHRISE_FEED_URL` | Highrise ERP hub feed (`…/exec?key=READ_KEY`): live PO table + automatic import every 10 min | Highrise sections stay empty |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` (default `gemini-3.8-flash`) | quotation reading (text, PDF, scanned PDFs, photos), auto-filling the vendor quote form on upload, live market-rate search, and the **Chatbot** page (answers procurement questions from live data, declines unrelated topics) | rule-based extractor; scanned PDFs and photos go to manual review |
+| `MAPS_PROVIDER` = `google` \| `ors` \| `haversine`, `GOOGLE_MAPS_API_KEY`, `ORS_API_KEY` | geocoding + driving distance | straight-line distance × 1.3 road factor |
 | `MARKET_RATE_PROVIDER` = `gemini` (default when `GEMINI_API_KEY` is set: Gemini + Google Search grounding) \| `tavily` \| `serper` \| `demo`, `TAVILY_API_KEY`, `SERPER_API_KEY` | online market rates | demo provider, clearly labelled as simulated |
 | `STORAGE_DRIVER` = `db` \| `local` \| `s3`, `S3_*` | file storage | `db`: files in MongoDB (required on Vercel/serverless; `local` is ignored there) |
 | `CRON_SECRET` | protects `/api/cron` | endpoint disabled |
@@ -118,7 +120,7 @@ See `.env.example`.
 
 ## Swapping providers
 
-- **LLM**: `src/lib/llm.ts` â†’ `llmJson()` calls Gemini with `responseMimeType: "application/json"` + `responseJsonSchema`, validates with zod, and retries once on invalid output. PDFs and images are sent inline, so Gemini reads scanned documents directly.
+- **LLM**: `src/lib/llm.ts` → `llmJson()` calls Gemini with `responseMimeType: "application/json"` + `responseJsonSchema`, validates with zod, and retries once on invalid output. PDFs and images are sent inline, so Gemini reads scanned documents directly.
 - **Email**: `src/lib/email/service.ts` (`EmailService`: SMTP, Resend). All sends go through `queueEmail()`, which is idempotent, writes `EmailLog`, and retries with back-off.
 - **Maps**: `src/lib/geo.ts`. **Market rates**: `src/lib/market-rates.ts` (`MarketRateProvider`). **Storage**: `src/lib/storage.ts` (local, S3; S3 needs `npm i @aws-sdk/client-s3`).
 - **Jobs**: `src/lib/jobs.ts` is a database-backed queue plus sweeps every minute (emails, parsing, reminders, deadline closing, low-stock and delivery-delay alerts). It runs inside the app; with several app instances, set `DISABLE_JOB_RUNNER=true` and call `GET /api/cron` (`Authorization: Bearer $CRON_SECRET`) from one scheduler.
@@ -127,38 +129,39 @@ See `.env.example`.
 
 ## Formulas
 
-**Landed cost**: `Î£(qty Ã— rate) + GST + freight + loading + other`; a mismatch with the vendor's stated total is flagged above `max(â‚¹10, 0.5 %)`.
+**Landed cost**: `Σ(qty × rate) + GST + freight + loading + other`; a mismatch with the vendor's stated total is flagged above `max(₹10, 0.5 %)`.
 
 **Recommendation score** (weights per project, default 40/20/10/20/10):
 
-| Criterion | Score 0â€“100 |
+| Criterion | Score 0–100 |
 |---|---|
-| Landed price | `100 Ã— lowest unit landed Ã· vendor unit landed` |
-| Delivery vs need | 100 on time; `100 Ã— (1 âˆ’ daysLate Ã· (maxDelay + 1))`; 0 beyond max delay; 50 if no date given |
-| Proximity | 0 outside the service radius; else `100 âˆ’ 70 Ã— distance Ã· radius`, âˆ’10 if transit > 24 h |
-| Vendor rating | `rating Ã— 20`; vendors with < 3 completed orders use a neutral 3.5 |
-| Commercial terms | credit days (40) + validity (20) + warranty (10) + no deviations (30, âˆ’10 each) |
+| Landed price | `100 × lowest unit landed ÷ vendor unit landed` |
+| Delivery vs need | 100 on time; `100 × (1 − daysLate ÷ (maxDelay + 1))`; 0 beyond max delay; 50 if no date given |
+| Proximity | 0 outside the service radius; else `100 − 70 × distance ÷ radius`, −10 if transit > 24 h |
+| Vendor rating | `rating × 20`; vendors with < 3 completed orders use a neutral 3.5 |
+| Commercial terms | credit days (40) + validity (20) + warranty (10) + no deviations (30, −10 each) |
 
 Hard filters (shown with a reason): blacklisted, quantity short, beyond max delay, validity expired. When no single vendor qualifies, a **split order** is suggested.
 
-**Vendor rating** (computed when a PO closes, i.e. the full quantity is accepted at GRN):
+**Vendor rating** (checked by the site supervisor at every delivery: in the GRN dialog for app POs, or Deliveries → Ordered vs delivered → *Check* for Highrise POs):
 
-| Pointer | Weight | Inputs |
+| Pointer | Weight | Checks |
 |---|---|---|
-| Price competitiveness | 25 | final rate vs lowest quote, market average and our previous rate |
-| Delivery timeliness | 25 | per GRN: 100 on time, âˆ’12.5 per day late |
-| Quality & quantity | 25 | accepted Ã· delivered (50) + spec match (20) + no damage (15) + test certificate (15) âˆ’ 10 per return |
-| Responsiveness | 15 | quote speed vs RFQ window, PO acceptance time, dispatch updates |
-| Commercial & documentation | 10 | GST registration on file (30), challan no. on every GRN (30), challan scan uploaded (20), PO accepted without change requests (20) |
+| Quality | 25 | material against the Highrise GTN: accepted 25 · minor issues 12.5 · rejected 0 |
+| Environmental | 25 | PUC certificate 12.5 + vehicle fitness certificate 12.5 |
+| Legal | 25 | driving licence, E-way bill, FASTag: 8.33 each |
+| Delivery timeline | 25 | on or before the expected date 25; −5 per day late |
 
-Stars = score Ã· 20. Rolling rating with exponential decay (0.8). Grades: â‰¥ 4.5 Excellent Â· 3.5â€“4.4 Good Â· 2.5â€“3.4 Average Â· < 2.5 Poor Â· < 3 orders = New.
+Stars = score ÷ 20. Rolling rating with exponential decay (0.85). Grades: ≥ 4.5 Excellent · 3.5–4.4 Good · 2.5–3.4 Average · < 2.5 Poor. Quarters follow the Indian financial year (Q1 = Apr–Jun); the report for the quarter that just ended is emailed to every admin in the first days of the next quarter.
+
+**Planning**: TAT = average days from PO to first delivery (Highrise receipts seen by the sync + GRNs), falling back to the vendors' lead time. Daily need = the imported project plan (monthly quantities) or, without a plan, the last 90 days of stock issued / quantity ordered. Need for 30/60/90 days = daily need × days (plan months prorated). Recommended order = need + safety stock − stock − pending deliveries. A reorder alert fires when stock + pending cover fewer days than TAT + 3.
 
 ---
 
 ## Going live
 
 1. Production database on Atlas (M10 or higher recommended), with your server's IP allowed. Run `npm run db:push`.
-2. Set `APP_URL`/`NEXTAUTH_URL` (and optionally `VENDOR_PORTAL_URL`) to your HTTPS domain, generate new secrets, configure email, add `GEMINI_API_KEY`, and set `DEMO_MODE="false"`.
+2. Set `APP_URL`/`NEXTAUTH_URL` (and optionally `VENDOR_PORTAL_URL`) to your HTTPS domain, generate new secrets, configure email (Resend), add `GEMINI_API_KEY` and `HIGHRISE_FEED_URL`.
 3. Create the first admin: `npm run create-admin -- you@nyati.in "Your Name" "a-strong-password"`. Then sign in and add users, projects, vendors and materials from the app (CSV import is available for vendors and materials).
 4. `npm run build && npm start` behind a reverse proxy (Nginx or Caddy) with HTTPS.
 
@@ -175,7 +178,7 @@ Stars = score Ã· 20. Rolling rating with exponential decay (0.8). Grades: â�
 ## Defaults chosen (configurable)
 
 - Currency INR; money stored as numbers rounded to 2 decimals; dates in UTC, shown in Asia/Kolkata.
-- Quotation deadline 48 h; reminders 24 h and 3 h before; max delay 7 days; Finance approval â‰¥ â‚¹5 L (per project).
+- Quotation deadline 48 h; reminders 24 h and 3 h before; max delay 7 days; Finance approval ≥ ₹5 L (per project).
 - Invoices and payments are **not tracked** in this app; payment terms still appear on quotations and POs.
 - A PO closes when the full quantity is accepted at GRN; rejected quantity must be replaced (or the PO stays partially delivered).
 - RFQ PDFs always use the NYATI layout; with a Word template active, the filled `.docx` is attached as well.

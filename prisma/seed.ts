@@ -10,7 +10,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import PizZip from "pizzip";
 import { PDFDocument, StandardFonts } from "pdf-lib";
-import { computeRating, rollingRating } from "../src/lib/engine/rating.ts";
+import { scoreInspection, rollingRating } from "../src/lib/engine/rating.ts";
 import { approxRoadKm, transitHoursFor } from "../src/lib/engine/geo.ts";
 import { newToken, hashToken, encrypt } from "../src/lib/tokens.ts";
 import { mongoUrl } from "../src/lib/mongo-url.ts";
@@ -161,7 +161,6 @@ async function main() {
     finance: await db.user.upsert({ where: { email: "finance@nyati.in" }, create: { name: "Sneha Iyer", email: "finance@nyati.in", passwordHash: hash, role: "APPROVER" }, update: {} }),
     site: await db.user.upsert({ where: { email: "site@nyati.in" }, create: { name: "Ganesh Patil", email: "site@nyati.in", passwordHash: hash, role: "SITE_ENGINEER" }, update: {} }),
   };
-  await db.systemSetting.upsert({ where: { key: "demoMode" }, create: { key: "demoMode", value: true }, update: {} });
   if (!(await db.rFQTemplate.findFirst())) await db.rFQTemplate.create({
     data: {
       version: 1,
@@ -369,42 +368,41 @@ async function main() {
         },
       });
       if (rejected) await db.returnRequest.create({ data: { grnId: grn.id, poId: po.id, vendorId, materialId, qty: rejected, reason: "Damaged / below spec", status: "REPLACED", resolvedAt: new Date(received.getTime() + 3 * DAY) } });
-      const docsComplete = rand() < v.quality;
-      const res = computeRating({
-        finalRate: rate,
-        lowestQuoteRate: r2(m.rate * 0.93),
-        marketAvgRate: m.rate,
-        previousRate: r2(m.rate * 0.97),
-        promisedDate: promised.toISOString(),
-        lots: [{ promisedDate: promised.toISOString(), actualDate: received.toISOString() }],
-        deliveredQty: q,
-        acceptedQty: accepted,
-        specMatch: rejected === 0,
-        noDamage: rejected === 0,
-        testCertProvided: v.quality > 0.85,
-        returnsCount: rejected ? 1 : 0,
-        responseHours: 6 + rand() * 30,
-        rfqWindowHours: 48,
-        poAcceptHours: 6 + rand() * 40,
-        dispatchUpdates: rand() < v.punctual ? 2 : 0,
-        gstDocsOk: true,
-        challanProvided: true,
-        challanDocsUploaded: docsComplete,
-        poAcceptedAsIs: rand() < v.punctual,
-      });
-      await db.vendorRating.create({
+      // Site supervisor's 4-pointer check at GRN
+      const check = {
+        qualityResult: (rejected ? (rand() < 0.5 ? "FAIL" : "MINOR") : "PASS") as "PASS" | "MINOR" | "FAIL",
+        pucValid: rand() < 0.9,
+        vehicleFitnessValid: rand() < 0.92,
+        drivingLicenceValid: rand() < 0.97,
+        ewayBillValid: rand() < v.quality,
+        fastagValid: rand() < 0.95,
+        expectedDate: promised,
+        receivedDate: received,
+      };
+      const res = scoreInspection(check);
+      await db.vendorInspection.create({
         data: {
           vendorId,
           projectId: pr.id,
           poId: po.id,
+          grnId: grn.id,
+          material: m.name,
+          gtnNo: `GTN-${Math.floor(10000 + rand() * 89999)}`,
+          vehicleNo: `MH12${String.fromCharCode(65 + Math.floor(rand() * 26))}${String.fromCharCode(65 + Math.floor(rand() * 26))}${Math.floor(1000 + rand() * 8999)}`,
+          ...check,
+          qualityScore: res.qualityScore,
+          environmentalScore: res.environmentalScore,
+          legalScore: res.legalScore,
+          deliveryScore: res.deliveryScore,
           totalScore: res.totalScore,
           stars: res.stars,
-          createdAt: po.closedAt!,
-          criteria: { create: res.criteria.map((c) => ({ key: c.key, weight: c.weight, autoScore: c.score, finalScore: c.score, details: c.details as never })) },
+          checkedById: users.site.id,
+          checkedByName: users.site.name,
+          createdAt: received,
         },
       });
       const list = ratingsByVendor.get(vendorId) ?? [];
-      list.push({ stars: res.stars, projectId: pr.id, at: po.closedAt! });
+      list.push({ stars: res.stars, projectId: pr.id, at: received });
       ratingsByVendor.set(vendorId, list);
     }
   }
@@ -472,8 +470,8 @@ async function main() {
           to: [`sales@${slug(v.name).slice(0, 18)}.example`],
           subject: `RFQ ${rfq.number}: ${m.name} for ${pr.p.name}`,
           html: `<p>Dear ${v.contact},</p><p>NYATI invites you to quote for ${opts.qty} ${m.unit} of ${m.name}.</p><p><a href="${link}">Submit Quotation</a></p><p>${link}</p>`,
-          status: "DEMO",
-          provider: "demo",
+          status: "SENT",
+          provider: "seed",
           sentAt,
           relatedType: "RFQVendor",
           relatedId: rv.id,

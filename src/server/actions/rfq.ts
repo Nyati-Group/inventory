@@ -13,6 +13,7 @@ import { computeLanded } from "@/lib/engine/landed-cost";
 import { creditDaysFrom } from "@/lib/quotation/process";
 import { requestApproval, decideApprovalRequest } from "@/lib/services/approval";
 import { enqueueJob } from "@/lib/jobs";
+import { sendNegotiationRound } from "@/lib/services/negotiation";
 import { run } from "../action-result";
 
 async function rfqFor(rfqId: string, userId: { id: string; role: string; name: string; email: string }) {
@@ -72,24 +73,35 @@ export async function extendDeadline(rfqId: string, deadlineIso: string, rfqVend
   });
 }
 
-export async function sendNegotiation(rfqVendorId: string, message: string) {
+const RoundInput = z.object({
+  rfqVendorId: z.string(),
+  message: z.string().max(2000).default(""),
+  fields: z
+    .array(
+      z.object({
+        key: z.string(),
+        label: z.string(),
+        quoted: z.string(),
+        status: z.enum(["ACCEPTED", "REJECTED", "COUNTER"]),
+        counter: z.string().max(200).nullish(),
+        comment: z.string().max(500).nullish(),
+      }),
+    )
+    .min(1),
+});
+
+/** Field-wise negotiation: accept / reject / counter each quoted field with a comment, and email it to the vendor. */
+export async function sendNegotiation(input: z.input<typeof RoundInput>) {
   return run(async () => {
     const user = await requireRole("PROCUREMENT_MANAGER");
-    if (message.trim().length < 5) throw new Error("Write a short message to the vendor");
-    const rv = await db.rFQVendor.findUniqueOrThrow({ where: { id: rfqVendorId } });
-    const rfq = await rfqFor(rv.rfqId, user);
-    if (rv.deadline < new Date()) {
-      // reopen this vendor's link for 48 h so they can revise
-      const d = new Date(Date.now() + 48 * 3600_000);
-      await db.rFQVendor.update({ where: { id: rv.id }, data: { deadline: d, tokenExpiresAt: rfqLinkExpiry(d) } });
-    }
-    await emailRfqVendor(rv.id, "negotiation", undefined, { message, discriminator: String(Date.now()) });
-    await audit(user, "RFQVendor", rv.id, "NEGOTIATION_SENT", { after: { message }, projectId: rfq.projectId });
+    const d = RoundInput.parse(input);
+    const rv = await db.rFQVendor.findUniqueOrThrow({ where: { id: d.rfqVendorId } });
+    await rfqFor(rv.rfqId, user);
+    const r = await sendNegotiationRound(user, d.rfqVendorId, d.fields, d.message);
     revalidatePath(`/rfqs/${rv.rfqId}`);
-    return undefined;
+    return { roundNo: r.round.roundNo, emailStatus: r.emailStatus };
   });
 }
-
 export async function cancelRfq(rfqId: string, reason: string) {
   return run(async () => {
     const user = await requireRole("PROCUREMENT_MANAGER");

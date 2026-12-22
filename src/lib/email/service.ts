@@ -1,6 +1,5 @@
 import { db } from "../db";
 import { storage } from "../storage";
-import { getSettings } from "../settings";
 
 export interface EmailAttachment {
   name: string;
@@ -65,14 +64,18 @@ class ResendEmailService implements EmailService {
   }
 }
 
-export function emailService(): EmailService {
-  return process.env.EMAIL_PROVIDER === "resend" ? new ResendEmailService() : new SmtpEmailService();
+/** EMAIL_PROVIDER wins; otherwise Resend when RESEND_API_KEY is set, else SMTP. */
+export function emailProviderName() {
+  const p = process.env.EMAIL_PROVIDER?.toLowerCase();
+  if (p === "resend" || p === "smtp") return p;
+  return process.env.RESEND_API_KEY ? "resend" : "smtp";
 }
 
-/**
- * Queue an email. Idempotent: the same idempotencyKey is never queued twice.
- * In demo mode the email is stored as DEMO and shown in the in-app outbox instead of being sent.
- */
+export function emailService(): EmailService {
+  return emailProviderName() === "resend" ? new ResendEmailService() : new SmtpEmailService();
+}
+
+/** Queue an email and try to send it right away. Idempotent: the same idempotencyKey is never queued twice. */
 export async function queueEmail(e: {
   idempotencyKey: string;
   to: string[];
@@ -86,11 +89,12 @@ export async function queueEmail(e: {
 }) {
   const existing = await db.emailLog.findUnique({ where: { idempotencyKey: e.idempotencyKey } });
   if (existing) return existing;
-  const { demoMode } = await getSettings();
+  const to = [...new Set(e.to.map((x) => x.trim()).filter(Boolean))];
+  if (!to.length) throw new Error("No recipient email address");
   const log = await db.emailLog.create({
     data: {
       idempotencyKey: e.idempotencyKey,
-      to: e.to,
+      to,
       subject: e.subject,
       html: e.html,
       text: e.text,
@@ -98,13 +102,12 @@ export async function queueEmail(e: {
       relatedType: e.relatedType,
       relatedId: e.relatedId,
       projectId: e.projectId,
-      status: demoMode ? "DEMO" : "QUEUED",
-      provider: demoMode ? "demo" : emailService().name,
-      sentAt: demoMode ? new Date() : null,
+      status: "QUEUED",
+      provider: emailService().name,
     },
   });
-  if (!demoMode) await deliver(log.id).catch(() => undefined); // first attempt inline; retries via job runner
-  return log;
+  await deliver(log.id).catch(() => undefined); // first attempt inline; retries via the job runner
+  return (await db.emailLog.findUnique({ where: { id: log.id } })) ?? log;
 }
 
 const BACKOFF_MIN = [1, 5, 15, 60, 240];

@@ -3,12 +3,12 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Send, FileDown, PackageCheck, Truck, XCircle } from "lucide-react";
+import { Send, FileDown, PackageCheck, Truck, XCircle, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, ConfirmDialog } from "@/components/ui/dialog";
 import { Field, Input, Select, Textarea } from "@/components/ui/form";
 import { GrnDialog, type PoForForms } from "@/components/order-forms";
-import { sendPurchaseOrder, cancelPurchaseOrder, buyerDeliveryUpdate, resolveReturn } from "@/server/actions/orders";
+import { sendPurchaseOrder, cancelPurchaseOrder, buyerDeliveryUpdate, resolveReturn, approvePurchaseOrder } from "@/server/actions/orders";
 
 export function PoActions(p: {
   po: PoForForms;
@@ -16,6 +16,7 @@ export function PoActions(p: {
   pdfUrl: string | null;
   canManage: boolean;
   canReceive: boolean;
+  canApprove?: boolean;
   returns: { id: string; status: string }[];
 }) {
   const router = useRouter();
@@ -38,12 +39,13 @@ export function PoActions(p: {
 
   return (
     <>
+      {p.canApprove && s === "DRAFT" && <Button loading={pending} onClick={() => act(() => approvePurchaseOrder(p.po.id), "PO approved — you can now send it to the vendor")}><CheckCircle2 className="h-4 w-4" /> Approve PO</Button>}
       {p.pdfUrl && <Button variant="secondary" asChild><a href={p.pdfUrl} target="_blank" rel="noreferrer"><FileDown className="h-4 w-4" /> PO PDF</a></Button>}
       {p.canManage && ["APPROVED", "CHANGE_REQUESTED"].includes(s) && <Button onClick={() => setSendOpen(true)}><Send className="h-4 w-4" /> {s === "CHANGE_REQUESTED" ? "Re-send PO" : "Send PO to vendor"}</Button>}
       {p.canReceive && ["SENT", "ACCEPTED", "PARTIALLY_DELIVERED"].includes(s) && <Button variant="secondary" onClick={() => setDelivery(true)}><Truck className="h-4 w-4" /> Delivery update</Button>}
       {p.canReceive && ["SENT", "ACCEPTED", "PARTIALLY_DELIVERED", "APPROVED"].includes(s) && <Button onClick={() => setGrn(true)}><PackageCheck className="h-4 w-4" /> Record GRN</Button>}
       {p.canReceive && openReturn && <Button variant="secondary" loading={pending} onClick={() => act(() => resolveReturn(openReturn.id, "REPLACED"), "Replacement received")}>Mark replacement received</Button>}
-      {p.canManage && ["APPROVED", "SENT", "ACCEPTED", "CHANGE_REQUESTED"].includes(s) && <Button variant="ghost" onClick={() => setCancelOpen(true)}><XCircle className="h-4 w-4" /> Cancel</Button>}
+      {(p.canManage || p.canApprove) && ["DRAFT", "APPROVED", "SENT", "ACCEPTED", "CHANGE_REQUESTED"].includes(s) && <Button variant="ghost" onClick={() => setCancelOpen(true)}><XCircle className="h-4 w-4" /> Cancel</Button>}
 
       <ConfirmDialog open={sendOpen} onOpenChange={setSendOpen} title="Email this PO to the vendor?" description="The vendor receives the PO PDF with a secure link to accept / request changes and post dispatch details." confirmLabel="Send PO" loading={pending} onConfirm={() => act(() => sendPurchaseOrder(p.po.id), "PO sent", () => setSendOpen(false))} />
       <ConfirmDialog open={cancelOpen} onOpenChange={setCancelOpen} title="Cancel this purchase order?" confirmLabel="Cancel PO" danger loading={pending} onConfirm={() => act(() => cancelPurchaseOrder(p.po.id, reason), "PO cancelled", () => setCancelOpen(false))}>

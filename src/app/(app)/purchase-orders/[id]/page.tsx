@@ -12,6 +12,8 @@ import { PageHeader, Card, Stepper, StatusBadge, Badge, Stars, EmptyState } from
 import { RatingBreakdown } from "@/components/rating-widgets";
 import { VendorLinkBox } from "@/components/vendor-link-box";
 import { PoActions } from "./po-actions";
+import { PoRateContextPanel } from "../rate-context";
+import { poRateContext } from "@/lib/services/orders";
 
 export const metadata = { title: "Purchase Order" };
 
@@ -27,14 +29,16 @@ export default async function PoPage({ params }: { params: { id: string } }) {
       deliveryUpdates: { orderBy: { createdAt: "desc" } },
       grns: { include: { items: true, qualityCheck: true, receivedBy: { select: { name: true } } }, orderBy: { receivedAt: "desc" } },
       returnRequests: { include: { material: true } },
-      rating: { include: { criteria: true } },
       approvalRequest: { include: { steps: { include: { approver: { select: { name: true } } } } } },
       quotationVersion: { include: { quotation: true } },
     },
   });
   if (!po) notFound();
   await assertProjectAccess(user, po.projectId);
-  const stage = poStage({ status: po.status, rated: !!po.rating });
+  const inspections = await db.vendorInspection.findMany({ where: { poId: po.id }, orderBy: { receivedDate: "desc" } });
+  const stage = poStage({ status: po.status, rated: inspections.length > 0 });
+  // Last PO rate / estimate for the same project + material — shown to whoever raises or approves the PO.
+  const rateCtx = po.items[0] && ["DRAFT", "APPROVED"].includes(po.status) ? await poRateContext(po.projectId, po.items[0].materialId) : null;
   const promised = po.promisedDeliveryDate ?? po.expectedDeliveryDate;
   const late = !["DELIVERED", "CLOSED", "CANCELLED"].includes(po.status) && promised < new Date();
   const canManage = can(user, "manageRfq");
@@ -44,6 +48,7 @@ export default async function PoPage({ params }: { params: { id: string } }) {
     number: po.number,
     vendor: po.vendor.name,
     freight: num(po.freight) + num(po.otherCharges),
+    expectedDate: promised.toISOString(),
     items: po.items.map((i) => ({ id: i.id, description: i.description, unit: i.unit, quantity: num(i.quantity), acceptedQty: num(i.acceptedQty), receivedQty: num(i.receivedQty), unitRate: num(i.unitRate), gstPercent: num(i.gstPercent) })),
   };
 
@@ -66,6 +71,7 @@ export default async function PoPage({ params }: { params: { id: string } }) {
             pdfUrl={po.pdfKey ? signedUrl(po.pdfKey, 3600, `${po.number}.pdf`) : null}
             canManage={canManage}
             canReceive={can(user, "receiveGoods")}
+            canApprove={can(user, "approvePo") && po.source === "MANUAL"}
             returns={po.returnRequests.map((r) => ({ id: r.id, status: r.status }))}
           />
         }
@@ -115,10 +121,18 @@ export default async function PoPage({ params }: { params: { id: string } }) {
             <dt className="text-muted">Accepted</dt><dd>{fmtDateTime(po.acceptedAt)}</dd>
             {po.changeRequestNote && (<><dt className="text-muted">Change request</dt><dd className="text-warning">{po.changeRequestNote}</dd></>)}
             {po.quotationVersion && (<><dt className="text-muted">Quotation</dt><dd>{po.quotationVersion.quotation.referenceNo} v{po.quotationVersion.versionNo}</dd></>)}
+            {po.source === "MANUAL" && (<><dt className="text-muted">Source</dt><dd>Direct PO (no RFQ){po.approvedAt ? ` · approved ${fmtDateTime(po.approvedAt)}` : " · awaiting approval"}</dd></>)}
+            {po.notes && (<><dt className="text-muted">Notes</dt><dd>{po.notes}</dd></>)}
             {po.approvalRequest && (<><dt className="text-muted">Approved by</dt><dd>{po.approvalRequest.steps.filter((s) => s.status === "APPROVED").map((s) => s.approver?.name).join(", ")}</dd></>)}
           </dl>
         </Card>
       </div>
+
+      {rateCtx && (
+        <Card title="Rate check — same project & material">
+          <PoRateContextPanel ctx={rateCtx} rate={num(po.items[0].unitRate)} qty={null} />
+        </Card>
+      )}
 
       <div className="grid gap-4 xl:grid-cols-3">
         <Card title="Delivery tracking">
@@ -167,17 +181,20 @@ export default async function PoPage({ params }: { params: { id: string } }) {
           )}
         </Card>
         <Card title="Vendor rating for this order">
-          {po.rating ? (
-            <div className="space-y-3">
-              <div className="flex items-center gap-3"><Stars value={po.rating.stars} size={18} /><span className="text-sm text-muted">{po.rating.totalScore}/100 · computed automatically on closure</span></div>
-              <RatingBreakdown criteria={po.rating.criteria.map((c) => ({ key: c.key, score: c.finalScore, weight: c.weight }))} />
-              {po.rating.feedback && <p className="text-sm">“{po.rating.feedback}”</p>}
-              <Link href="/vendor-ratings" className="link text-sm">Adjust in Vendor Ratings →</Link>
+          {inspections.length ? (
+            <div className="space-y-4">
+              {inspections.map((i) => (
+                <div key={i.id} className="space-y-2">
+                  <div className="flex items-center gap-3"><Stars value={i.stars} size={18} /><span className="text-sm text-muted">{i.totalScore}/100 · {fmtDate(i.receivedDate)} · {i.checkedByName}</span></div>
+                  <RatingBreakdown scores={{ QUALITY: i.qualityScore, ENVIRONMENTAL: i.environmentalScore, LEGAL: i.legalScore, DELIVERY: i.deliveryScore }} />
+                  {i.remarks && <p className="text-sm">“{i.remarks}”</p>}
+                </div>
+              ))}
             </div>
           ) : (
-            <p className="text-sm text-muted">The 5-pointer rating is computed when the order closes — as soon as the full quantity has been received and accepted at GRN.</p>
+            <p className="text-sm text-muted">The site supervisor rates the vendor on 4 pointers (quality, environmental, legal, delivery timeline — 25 % each) when recording the GRN.</p>
           )}
-          {numOrNull(po.vendor.overallRating) !== null && <p className="mt-3 text-xs text-muted">Vendor overall: {num(po.vendor.overallRating).toFixed(2)}★ across {po.vendor.completedOrders} orders.</p>}
+          {numOrNull(po.vendor.overallRating) !== null && <p className="mt-3 text-xs text-muted">Vendor overall: {num(po.vendor.overallRating).toFixed(2)}★ across {po.vendor.completedOrders} checks.</p>}
         </Card>
       </div>
     </div>

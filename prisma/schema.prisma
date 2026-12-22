@@ -201,6 +201,8 @@ model Project {
   siteContactPhone     String?
   receivingHours       String?
   unloadingConstraints String?
+  /// Project name as it appears in Highrise ERP (PO feed), e.g. "NYATI EVOQUE"
+  highriseName         String?
   createdAt            DateTime      @default(now())
   updatedAt            DateTime      @updatedAt
   deletedAt            DateTime?
@@ -214,7 +216,9 @@ model Project {
   rfqs             RFQ[]
   purchaseOrders   PurchaseOrder[]
   grns             GRN[]
-  ratings          VendorRating[]
+  inspections      VendorInspection[]
+  estimates        MaterialEstimate[]
+  plans            MaterialPlan[]
   rateHistory      RateHistory[]
   materialRequests MaterialRequest[]
   marketSnapshots  MarketRateSnapshot[]
@@ -281,9 +285,13 @@ model Material {
   spec       String?
   hsnCode    String?
   gstPercent Float            @default(18)
+  /// "name|unit" (lower-case) for materials created from the Highrise PO feed
+  highriseKey String?
   createdAt  DateTime         @default(now())
   deletedAt  DateTime?
 
+  estimates        MaterialEstimate[]
+  plans            MaterialPlan[]
   stocks           MaterialProjectStock[]
   ledger           StockLedger[]
   vendorMaterials  VendorMaterial[]
@@ -296,6 +304,7 @@ model Material {
   returnRequests   ReturnRequest[]
 
   @@index([categoryId])
+  @@index([highriseKey])
 }
 
 model MaterialProjectStock {
@@ -395,6 +404,8 @@ model Vendor {
   notes             String?
   overallRating     Float?
   completedOrders   Int          @default(0)
+  /// Supplier name as it appears in Highrise ERP (upper-case, trimmed)
+  highriseName      String?
   createdAt         DateTime     @default(now())
   updatedAt         DateTime     @updatedAt
   deletedAt         DateTime?
@@ -406,10 +417,11 @@ model Vendor {
   rfqVendors     RFQVendor[]
   quotations     Quotation[]
   purchaseOrders PurchaseOrder[]
-  ratings        VendorRating[]
+  inspections    VendorInspection[]
   rateHistory    RateHistory[]
   returnRequests ReturnRequest[]
 
+  @@index([highriseName])
   @@index([gstin])
   @@index([city])
   @@index([status])
@@ -754,6 +766,11 @@ model PurchaseOrder {
   deliveredAt          DateTime?
   closedAt             DateTime?
   cancelledAt          DateTime?
+  /// RFQ (created by an approval) | MANUAL (raised directly on the Purchase Orders page)
+  source               String            @default("RFQ")
+  notes                String?
+  approvedById         String?
+  approvedAt           DateTime?
   createdById          String?
   createdAt            DateTime          @default(now())
   updatedAt            DateTime          @updatedAt
@@ -768,7 +785,6 @@ model PurchaseOrder {
   deliveryUpdates DeliveryUpdate[]
   grns            GRN[]
   returnRequests  ReturnRequest[]
-  rating          VendorRating?
 
   @@index([projectId, status])
   @@index([vendorId])
@@ -871,37 +887,148 @@ model ReturnRequest {
 
 // ───────────────────────────── Ratings ─────────────────────────────
 
-model VendorRating {
-  id             String                  @id @default(cuid()) @map("_id")
-  vendorId       String
-  projectId      String
-  poId           String                  @unique
-  totalScore     Float // 0–100
-  stars          Float // 0–5
-  feedback       String?
-  overriddenById String?
-  createdAt      DateTime                @default(now())
-  vendor         Vendor                  @relation(fields: [vendorId], references: [id])
-  project        Project                 @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  po             PurchaseOrder           @relation(fields: [poId], references: [id], onDelete: Cascade)
-  criteria       VendorRatingCriterion[]
+/// Supervisor's delivery check — the vendor rating. Four pointers, 25% each:
+/// quality (GTN no. from Highrise + inspection result), environmental (PUC, vehicle fitness),
+/// legal (driving licence, E-way bill, FASTag) and delivery timeline (received vs due date).
+model VendorInspection {
+  id                  String    @id @default(cuid()) @map("_id")
+  vendorId            String
+  projectId           String
+  poId                String? // purchase order raised in this app
+  grnId               String?
+  highrisePoNo        String? // Highrise PO number
+  highriseLineKey     String?
+  material            String?
+  gtnNo               String?
+  qualityResult       String // PASS | MINOR | FAIL
+  pucValid            Boolean
+  vehicleFitnessValid Boolean
+  drivingLicenceValid Boolean
+  ewayBillValid       Boolean
+  fastagValid         Boolean
+  vehicleNo           String?
+  expectedDate        DateTime?
+  receivedDate        DateTime
+  qualityScore        Float // 0–25 each
+  environmentalScore  Float
+  legalScore          Float
+  deliveryScore       Float
+  totalScore          Float // 0–100
+  stars               Float // 0–5
+  remarks             String?
+  checkedById         String?
+  checkedByName       String
+  createdAt           DateTime  @default(now())
+  vendor              Vendor    @relation(fields: [vendorId], references: [id])
+  project             Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
-  @@index([vendorId, createdAt])
+  @@index([vendorId, receivedDate])
+  @@index([projectId, receivedDate])
+  @@index([highriseLineKey])
 }
 
-model VendorRatingCriterion {
-  id         String       @id @default(cuid()) @map("_id")
-  ratingId   String
-  key        String // PRICE | DELIVERY | QUALITY | RESPONSIVENESS | COMPLIANCE
-  weight     Float
-  autoScore  Float // 0–100
-  adjustment Float        @default(0) // stars, −1..+1
-  finalScore Float // 0–100
-  comment    String?
-  details    Json?
-  rating     VendorRating @relation(fields: [ratingId], references: [id], onDelete: Cascade)
+// ───────────────────────────── Highrise ERP feed ─────────────────────────────
 
-  @@unique([ratingId, key])
+/// One Highrise purchase-order line, imported from the Google Sheet hub (see highrise-inventory-sync/).
+model HighrisePOLine {
+  id               String    @id @default(cuid()) @map("_id")
+  lineKey          String    @unique
+  poNo             String
+  poType           String
+  supplier         String
+  projectName      String
+  material         String
+  unit             String
+  poDate           DateTime?
+  validTill        DateTime?
+  status           String
+  qtyOrdered       Float
+  receivedQty      Float
+  pendingQty       Float
+  projectId        String?
+  materialId       String?
+  vendorId         String?
+  /// receivedQty when the line was first imported (receipts before that have no known date)
+  baselineReceived Float     @default(0)
+  firstReceiptAt   DateTime? // first receipt observed by a sync (drives TAT)
+  fullyReceivedAt  DateTime?
+  firstSeenAt      DateTime  @default(now())
+  lastSeenAt       DateTime  @default(now())
+
+  @@index([projectId, materialId])
+  @@index([materialId])
+  @@index([vendorId])
+  @@index([poNo])
+  @@index([status])
+}
+
+/// A receipt observed between two Highrise syncs (received quantity went up).
+model HighriseReceipt {
+  id         String   @id @default(cuid()) @map("_id")
+  lineKey    String
+  poNo       String
+  projectId  String?
+  materialId String?
+  vendorId   String?
+  qty        Float
+  at         DateTime @default(now())
+
+  @@index([projectId, materialId, at])
+  @@index([vendorId, at])
+}
+
+// ───────────────────────────── Planning ─────────────────────────────
+
+/// Project estimate (BOQ) per material: drives "actual vs estimation" and the estimate rate shown at PO creation.
+model MaterialEstimate {
+  id            String   @id @default(cuid()) @map("_id")
+  projectId     String
+  materialId    String
+  estimatedQty  Float?
+  estimatedRate Float?
+  note          String?
+  updatedAt     DateTime @updatedAt
+  project       Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  material      Material @relation(fields: [materialId], references: [id])
+
+  @@unique([projectId, materialId])
+}
+
+/// Project-management plan: quantity of a material needed in a month (first day of the month, UTC).
+model MaterialPlan {
+  id         String   @id @default(cuid()) @map("_id")
+  projectId  String
+  materialId String
+  month      DateTime
+  qty        Float
+  project    Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  material   Material @relation(fields: [materialId], references: [id])
+
+  @@unique([projectId, materialId, month])
+}
+
+// ───────────────────────────── Negotiation ─────────────────────────────
+
+/// One negotiation round with a vendor: the buyer's field-by-field response to a quotation version
+/// (accept / reject / counter with a comment), optionally sent to the vendor through the portal link.
+model NegotiationRound {
+  id            String   @id @default(cuid()) @map("_id")
+  rfqId         String
+  rfqVendorId   String
+  vendorId      String
+  roundNo       Int
+  versionId     String?
+  versionNo     Int?
+  /// [{ key, label, quoted, status: ACCEPTED|REJECTED|COUNTER, counter?, comment? }]
+  fields        Json
+  message       String?
+  sentToVendor  Boolean  @default(false)
+  createdById   String?
+  createdByName String?
+  createdAt     DateTime @default(now())
+
+  @@index([rfqVendorId, createdAt])
+  @@index([rfqId])
 }
 
 // ───────────────────────────── Market rates ─────────────────────────────

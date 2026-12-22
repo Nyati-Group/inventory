@@ -150,7 +150,55 @@ export const TOOL_DECLARATIONS = [
       required: ["group_by"],
     },
   },
+  {
+    name: "list_highrise_pos",
+    description:
+      "Purchase-order lines from Highrise ERP (imported automatically): PO no., vendor, project, material, ordered / received / pending quantity, status (Approve, UnApproved, Completed, Cancelled, Foreclosed, Freezed…), PO date and valid-till. No ₹ values. Also returns totals of ordered/received/pending quantity.",
+    parametersJsonSchema: {
+      type: "object",
+      properties: {
+        project: projectParam,
+        material: { type: "string", description: "Part of the material name." },
+        vendor: { type: "string", description: "Part of the vendor name." },
+        status: { type: "string", description: "Highrise status, e.g. Approve, UnApproved, Completed." },
+        pending_only: { type: "boolean", description: "Only lines with quantity still to be delivered." },
+        limit: limitParam,
+      },
+    },
+  },
 ];
+
+async function listHighrisePos(ctx: ToolCtx, a: Args) {
+  const where = {
+    projectId: { in: scope(ctx, a.project) },
+    ...(str(a.material) ? { material: ci(str(a.material)!) } : {}),
+    ...(str(a.vendor) ? { supplier: ci(str(a.vendor)!) } : {}),
+    ...(str(a.status) ? { status: { equals: str(a.status)!, mode: "insensitive" as const } } : {}),
+    ...(a.pending_only ? { pendingQty: { gt: 0 }, status: { in: ["Approve", "Freezed", "UnApproved"] } } : {}),
+  };
+  const [lines, total] = await Promise.all([
+    db.highrisePOLine.findMany({ where, orderBy: { poDate: "desc" }, take: int(a.limit, 15) }),
+    db.highrisePOLine.aggregate({ where, _sum: { qtyOrdered: true, receivedQty: true, pendingQty: true }, _count: true }),
+  ]);
+  return {
+    matching_lines: total._count,
+    totals: { ordered: total._sum.qtyOrdered ?? 0, received: total._sum.receivedQty ?? 0, pending: total._sum.pendingQty ?? 0, note: "Totals mix units if several materials match." },
+    lines: lines.map((l) => ({
+      po_no: l.poNo,
+      vendor: l.supplier,
+      project: l.projectName,
+      material: l.material,
+      unit: l.unit,
+      ordered: l.qtyOrdered,
+      received: l.receivedQty,
+      pending: l.pendingQty,
+      status: l.status,
+      po_date: d(l.poDate),
+      valid_till: d(l.validTill),
+      link: "/purchase-orders",
+    })),
+  };
+}
 
 // ───────────────────────────── implementations ─────────────────────────────
 
@@ -359,11 +407,11 @@ async function getPo(ctx: ToolCtx, a: Args) {
       deliveryUpdates: { orderBy: { createdAt: "desc" }, take: 5 },
       grns: { include: { items: { include: { material: { select: { name: true } } } } } },
       returnRequests: { include: { material: { select: { name: true } } } },
-      rating: true,
       rfq: { select: { id: true, number: true } },
     },
   });
   if (!p) return { error: `No purchase order matching "${n}" in your projects.` };
+  const checks = await db.vendorInspection.findMany({ where: { poId: p.id }, orderBy: { receivedDate: "desc" }, select: { stars: true, totalScore: true, remarks: true, receivedDate: true } });
   return {
     number: p.number,
     project: projName(ctx, p.projectId),
@@ -388,7 +436,8 @@ async function getPo(ctx: ToolCtx, a: Args) {
     delivery_updates: p.deliveryUpdates.map((u) => ({ status: u.status, at: d(u.createdAt), vehicle: u.vehicleNo, driver: u.driverName, eta: d(u.eta), note: u.note })),
     grns: p.grns.map((g) => ({ number: g.number, received: d(g.receivedAt), challan: g.challanNo, items: g.items.map((i) => `${i.material.name}: delivered ${i.deliveredQty}, accepted ${i.acceptedQty}, rejected ${i.rejectedQty}${i.rejectionReason ? ` (${i.rejectionReason})` : ""}`) })),
     returns: p.returnRequests.map((r) => ({ material: r.material.name, qty: r.qty, reason: r.reason, status: r.status })),
-    rating: p.rating ? { stars: p.rating.stars, score: Math.round(p.rating.totalScore), feedback: p.rating.feedback } : null,
+    source: p.source === "MANUAL" ? "Direct PO (no RFQ)" : "RFQ",
+    supervisor_checks: checks.map((c) => ({ stars: c.stars, score: Math.round(c.totalScore), remarks: c.remarks, date: d(c.receivedDate) })),
     link: `/purchase-orders/${p.id}`,
   };
 }
@@ -416,8 +465,8 @@ async function listVendors(ctx: ToolCtx, a: Args) {
       name: v.name,
       city: v.city,
       categories: v.categories.map((x) => x.category.name),
-      rating: v.completedOrders < 3 ? "New (fewer than 3 rated orders)" : v.overallRating?.toFixed(1),
-      completed_orders: v.completedOrders,
+      rating: !v.completedOrders ? "Not rated yet" : v.overallRating?.toFixed(1),
+      supervisor_checks: v.completedOrders,
       status: v.status,
       preferred: v.isPreferred,
       lead_time_days: v.leadTimeDays,
@@ -436,7 +485,7 @@ async function getVendor(ctx: ToolCtx, a: Args) {
       categories: { include: { category: true } },
       projects: { where: { projectId: { in: ctx.projectIds } } },
       purchaseOrders: { where: { projectId: { in: ctx.projectIds } }, orderBy: { createdAt: "desc" }, take: 8, select: { id: true, number: true, status: true, total: true, createdAt: true, projectId: true } },
-      ratings: { where: { projectId: { in: ctx.projectIds } }, orderBy: { createdAt: "desc" }, take: 5, select: { stars: true, totalScore: true, feedback: true, createdAt: true } },
+      inspections: { where: { projectId: { in: ctx.projectIds } }, orderBy: { receivedDate: "desc" }, take: 5, select: { stars: true, totalScore: true, qualityScore: true, environmentalScore: true, legalScore: true, deliveryScore: true, remarks: true, receivedDate: true } },
       rateHistory: { where: { projectId: { in: ctx.projectIds } }, orderBy: { date: "desc" }, take: 10, include: { material: { select: { name: true, unit: true } } } },
     },
   });
@@ -453,7 +502,7 @@ async function getVendor(ctx: ToolCtx, a: Args) {
     status: v.status,
     preferred: v.isPreferred,
     rating: v.overallRating?.toFixed(1) ?? null,
-    completed_orders: v.completedOrders,
+    supervisor_checks: v.completedOrders,
     service_radius_km: v.serviceRadiusKm,
     lead_time_days: v.leadTimeDays,
     payment_terms: v.paymentTerms,
@@ -461,7 +510,8 @@ async function getVendor(ctx: ToolCtx, a: Args) {
     notes: v.notes,
     projects: v.projects.map((p) => ({ project: projName(ctx, p.projectId), distance_km: p.distanceKm ? Math.round(p.distanceKm) : null, blacklisted: p.isBlacklisted, preferred: p.isPreferred, project_rating: p.rating })),
     recent_pos: v.purchaseOrders.map((p) => ({ number: p.number, project: projName(ctx, p.projectId), status: p.status, total: inr(p.total, false), date: d(p.createdAt), link: `/purchase-orders/${p.id}` })),
-    recent_ratings: v.ratings.map((r) => ({ stars: r.stars, score: Math.round(r.totalScore), feedback: r.feedback, date: d(r.createdAt) })),
+    recent_ratings: v.inspections.map((r) => ({ stars: r.stars, score: Math.round(r.totalScore), quality: r.qualityScore, environmental: r.environmentalScore, legal: r.legalScore, delivery: r.deliveryScore, remarks: r.remarks, date: d(r.receivedDate) })),
+    rating_method: "4 pointers checked by the site supervisor at each delivery, 25 points each: quality (GTN), environmental (PUC, vehicle fitness), legal (licence, E-way bill, FASTag), delivery timeline.",
     recent_rates: v.rateHistory.map((r) => ({ material: r.material.name, rate: `${inr(r.rate)}/${r.material.unit}`, qty: r.qty, date: d(r.date), po: r.poNumber })),
     link: `/vendors/${v.id}`,
   };
@@ -632,6 +682,7 @@ const IMPL: Record<string, (ctx: ToolCtx, a: Args) => Promise<unknown>> = {
   list_deliveries: listDeliveries,
   list_material_requests: listMaterialRequests,
   spend_summary: spendSummary,
+  list_highrise_pos: listHighrisePos,
 };
 
 export async function runTool(name: string, args: Args, ctx: ToolCtx): Promise<unknown> {

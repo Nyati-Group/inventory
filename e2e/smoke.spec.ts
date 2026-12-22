@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 
-// Send RFQ → vendor upload (via demo outbox link) → comparison → approve (2 levels) → PO.
+// Send RFQ → vendor upload (via the vendor link on the RFQ page) → comparison → approve (2 levels) → PO.
 // Requires a freshly seeded database and DEMO mode on.
 
 async function login(page: Page, email: string) {

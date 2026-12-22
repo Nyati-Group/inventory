@@ -8,6 +8,7 @@ import { decrypt } from "@/lib/tokens";
 import { rfqVendorLink, whatsappShareUrl } from "@/lib/vendor-links";
 import { signedUrl } from "@/lib/storage";
 import { comparisonInputs } from "@/lib/services/comparison";
+import { negotiationTrail } from "@/lib/services/negotiation";
 import { marketStats, type MarketRate } from "@/lib/market-rates";
 import { rfqStage } from "@/lib/stage";
 import { PageHeader, Stepper, StatusBadge, Card } from "@/components/ui/misc";
@@ -33,11 +34,12 @@ export default async function RfqPage({ params, searchParams }: { params: { id: 
   const canManage = can(user, "manageRfq");
   const item = rfq.items[0];
   const { quotes, ctx, weights } = await comparisonInputs(rfq.id);
-  const [stock, snapshot, emails, auditRows] = await Promise.all([
+  const [stock, snapshot, emails, auditRows, trails] = await Promise.all([
     db.materialProjectStock.findUnique({ where: { projectId_materialId: { projectId: rfq.projectId, materialId: item.materialId } } }),
     db.marketRateSnapshot.findFirst({ where: { materialId: item.materialId, projectId: rfq.projectId }, orderBy: { fetchedAt: "desc" } }),
     db.emailLog.findMany({ where: { relatedType: "RFQVendor", relatedId: { in: rfq.vendors.map((v) => v.id) } }, orderBy: { createdAt: "desc" }, select: { relatedId: true, status: true, subject: true, createdAt: true, error: true } }),
     db.auditLog.findMany({ where: { OR: [{ entityId: rfq.id }, { entityId: { in: rfq.vendors.map((v) => v.id) } }, { entityId: { in: rfq.approvalRequests.map((a) => a.id) } }, { entityId: { in: rfq.vendors.flatMap((v) => v.quotation?.versions.map((x) => x.id) ?? []) } }] }, orderBy: { createdAt: "desc" }, take: 100 }),
+    negotiationTrail(rfq.id),
   ]);
   const market = snapshot ? marketStats(snapshot.results as unknown as MarketRate[]) : null;
   const responded = rfq.vendors.filter((v) => v.status === "RESPONDED").length;
@@ -166,6 +168,7 @@ export default async function RfqPage({ params, searchParams }: { params: { id: 
         }))}
         canManage={canManage}
         canDecide={!!currentStep && (currentStep.approverId === user.id || user.role === "ADMIN")}
+        trails={trails}
         audit={auditRows.map((a) => ({ id: a.id, at: a.createdAt.toISOString(), actor: a.actorLabel, action: a.action, entity: a.entityType }))}
       />
     </div>

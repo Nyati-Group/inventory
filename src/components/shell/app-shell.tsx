@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import * as Popover from "@radix-ui/react-popover";
 import * as D from "@radix-ui/react-dialog";
 import { signOut } from "next-auth/react";
-import { Bell, Check, ChevronDown, Menu, Plus, Search, MapPin, Mail } from "lucide-react";
+import { Bell, Check, ChevronDown, Menu, Plus, Search, MapPin, Layers } from "lucide-react";
 import { toast } from "sonner";
 import { SidebarBody } from "./sidebar";
 import { TITLES } from "./nav";
@@ -19,7 +19,6 @@ export interface ShellProps {
   projects: { id: string; code: string; name: string; city: string }[];
   currentProjectId: string | null;
   notifications: { id: string; title: string; body: string | null; link: string | null; createdAt: string; readAt: string | null }[];
-  demoMode: boolean;
   canCreateProject: boolean;
   children: React.ReactNode;
 }
@@ -61,12 +60,6 @@ export function AppShell(p: ShellProps) {
       </D.Root>
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar {...p} onMenu={() => setMobileOpen(true)} />
-        {p.demoMode && (
-          <div className="border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-xs text-amber-800 sm:px-6">
-            <strong>Demo mode:</strong> emails are not sent — they appear in the{" "}
-            <Link href="/outbox" className="font-semibold underline">Demo Outbox</Link> with working vendor links.
-          </div>
-        )}
         <main className="flex-1 px-4 py-5 sm:px-6">{p.children}</main>
       </div>
     </div>
@@ -77,7 +70,7 @@ function Topbar(p: ShellProps & { onMenu: () => void }) {
   const pathname = usePathname();
   const router = useRouter();
   const section = "/" + (pathname.split("/")[1] ?? "");
-  const title = TITLES[section] ?? (section === "/outbox" ? "Demo Outbox" : section === "/search" ? "Search" : "");
+  const title = TITLES[section] ?? (section === "/search" ? "Search" : "");
   const sub = pathname.split("/").slice(2).filter(Boolean);
   const unread = p.notifications.filter((n) => !n.readAt).length;
 
@@ -108,11 +101,6 @@ function Topbar(p: ShellProps & { onMenu: () => void }) {
           <Search className="pointer-events-none absolute left-2.5 top-2.5 h-4 w-4 text-muted" />
           <input name="q" placeholder="Search materials, vendors, RFQs, POs…" aria-label="Global search" className="h-9 w-64 rounded-lg border border-border bg-bg pl-8 pr-3 text-sm focus:border-brand-600 focus:outline-none lg:w-72" />
         </form>
-        {p.demoMode && (
-          <Link href="/outbox" className="rounded-md p-2 text-brand-800 hover:bg-brand-100" aria-label="Demo outbox" title="Demo outbox">
-            <Mail className="h-5 w-5" />
-          </Link>
-        )}
         <Notifications items={p.notifications} unread={unread} />
         <UserMenu user={p.user} />
       </div>
@@ -125,18 +113,25 @@ function ProjectSelector({ projects, currentProjectId, canCreate }: { projects: 
   const [q, setQ] = React.useState("");
   const [newOpen, setNewOpen] = React.useState(false);
   const [pending, start] = React.useTransition();
+  const all = currentProjectId === "ALL";
   const current = projects.find((x) => x.id === currentProjectId);
   const list = projects.filter((x) => `${x.name} ${x.city} ${x.code}`.toLowerCase().includes(q.toLowerCase()));
+  const choose = (id: string) =>
+    start(async () => {
+      const r = await selectProject(id);
+      if (!r.ok) toast.error(r.error);
+      setOpen(false);
+    });
   return (
     <>
       <Popover.Root open={open} onOpenChange={setOpen}>
         <Popover.Trigger asChild>
           <button className="flex h-9 max-w-[220px] items-center gap-2 rounded-lg border border-border bg-white px-3 text-left text-sm hover:bg-brand-100" aria-label="Select project">
-            <MapPin className="h-4 w-4 shrink-0 text-brand-600" />
+            {all ? <Layers className="h-4 w-4 shrink-0 text-brand-600" /> : <MapPin className="h-4 w-4 shrink-0 text-brand-600" />}
             <span className="min-w-0">
-              <span className="block truncate font-semibold text-brand-800">{current?.name ?? "Select project"}</span>
+              <span className="block truncate font-semibold text-brand-800">{all ? "All projects" : current?.name ?? "Select project"}</span>
             </span>
-            <span className="hidden truncate text-xs text-muted sm:inline">{current?.city}</span>
+            <span className="hidden truncate text-xs text-muted sm:inline">{all ? `${projects.length} combined` : current?.city}</span>
             <ChevronDown className={cn("h-4 w-4 shrink-0 text-muted", pending && "animate-pulse")} />
           </button>
         </Popover.Trigger>
@@ -144,18 +139,23 @@ function ProjectSelector({ projects, currentProjectId, canCreate }: { projects: 
           <Popover.Content align="end" sideOffset={6} className="z-50 w-72 rounded-lg border border-border bg-white p-2 shadow-lg">
             <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search projects…" aria-label="Search projects" className="mb-2 h-8 w-full rounded-md border border-border px-2 text-sm focus:border-brand-600 focus:outline-none" />
             <ul className="max-h-64 overflow-y-auto" role="listbox">
+              {projects.length > 1 && !q && (
+                <li className="border-b border-border pb-1">
+                  <button role="option" aria-selected={all} onClick={() => choose("ALL")} className="flex w-full items-center justify-between rounded-md px-2 py-2 text-left text-sm hover:bg-brand-100">
+                    <span>
+                      <span className="block font-medium text-brand-800">All projects</span>
+                      <span className="text-xs text-muted">Combined view of {projects.length} projects</span>
+                    </span>
+                    {all && <Check className="h-4 w-4 text-brand-600" />}
+                  </button>
+                </li>
+              )}
               {list.map((x) => (
                 <li key={x.id}>
                   <button
                     role="option"
                     aria-selected={x.id === currentProjectId}
-                    onClick={() =>
-                      start(async () => {
-                        const r = await selectProject(x.id);
-                        if (!r.ok) toast.error(r.error);
-                        setOpen(false);
-                      })
-                    }
+                    onClick={() => choose(x.id)}
                     className="flex w-full items-center justify-between rounded-md px-2 py-2 text-left text-sm hover:bg-brand-100"
                   >
                     <span>

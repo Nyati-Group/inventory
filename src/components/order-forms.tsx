@@ -8,12 +8,14 @@ import { Field, Input, Textarea, Checkbox } from "./ui/form";
 import { Button } from "./ui/button";
 import { recordGrnAction } from "@/server/actions/orders";
 import { qty, round2 } from "@/lib/utils";
+import { SupervisorChecklist, emptyInspection, type InspectionValue } from "./inspection-form";
 
 export type PoForForms = {
   id: string;
   number: string;
   vendor: string;
   freight: number;
+  expectedDate?: string | null;
   items: { id: string; description: string; unit: string; quantity: number; acceptedQty: number; receivedQty: number; unitRate: number; gstPercent: number }[];
 };
 
@@ -22,8 +24,12 @@ export function GrnDialog({ po, open, onOpenChange }: { po: PoForForms | null; o
   const [lines, setLines] = React.useState<Record<string, { delivered: string; accepted: string; reason: string }>>({});
   const [qc, setQc] = React.useState({ specMatch: true, noDamage: true, packagingOk: true, testCertProvided: false });
   const [pending, start] = React.useTransition();
+  const [check, setCheck] = React.useState<InspectionValue>(emptyInspection());
+  const [inspect, setInspect] = React.useState(true);
+  const [receivedAt, setReceivedAt] = React.useState(() => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16));
   React.useEffect(() => {
     if (!po) return;
+    setCheck(emptyInspection());
     setLines(Object.fromEntries(po.items.map((i) => { const rem = Math.max(0, i.quantity - i.acceptedQty); return [i.id, { delivered: String(rem), accepted: String(rem), reason: "" }]; })));
   }, [po]);
   if (!po) return null;
@@ -38,6 +44,7 @@ export function GrnDialog({ po, open, onOpenChange }: { po: PoForForms | null; o
         items: po.items.map((i) => ({ poItemId: i.id, deliveredQty: Number(lines[i.id]?.delivered || 0), acceptedQty: Number(lines[i.id]?.accepted || 0), rejectionReason: lines[i.id]?.reason || undefined })),
         ...qc,
         qcNotes: String(fd.get("qcNotes") ?? "") || undefined,
+        inspection: inspect ? check : undefined,
       };
       fd.set("data", JSON.stringify(data));
       const r = await recordGrnAction(fd);
@@ -52,7 +59,7 @@ export function GrnDialog({ po, open, onOpenChange }: { po: PoForForms | null; o
       <DialogContent title={`Goods receipt & inspection — ${po.number}`} description={`${po.vendor}. Accepted quantity is added to stock; rejected quantity raises a return/replacement request to the vendor.`} wide>
         <form action={submit} className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-3">
-            <Field label="Received on"><Input name="receivedAt" type="datetime-local" required defaultValue={new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)} /></Field>
+            <Field label="Received on"><Input name="receivedAt" type="datetime-local" required value={receivedAt} onChange={(e) => setReceivedAt(e.target.value)} /></Field>
             <Field label="Delivery challan no."><Input name="challanNo" /></Field>
             <Field label="Challan (scan/photo)"><Input name="challan" type="file" accept=".pdf,.png,.jpg,.jpeg" className="py-1.5" /></Field>
           </div>
@@ -90,6 +97,10 @@ export function GrnDialog({ po, open, onOpenChange }: { po: PoForForms | null; o
               <Field label="Inspection notes" className="sm:col-span-2"><Textarea name="qcNotes" rows={2} /></Field>
             </div>
           </fieldset>
+          <label className="flex items-center gap-2 text-sm font-medium text-brand-800">
+            <Checkbox checked={inspect} onChange={(e) => setInspect(e.target.checked)} /> Rate the vendor now (site supervisor check)
+          </label>
+          {inspect && <SupervisorChecklist value={check} onChange={setCheck} expectedDate={po.expectedDate ?? null} receivedDate={receivedAt} />}
           <Field label="Remarks"><Textarea name="remarks" rows={2} /></Field>
           <div className="flex justify-end"><Button type="submit" loading={pending}>Record GRN</Button></div>
         </form>

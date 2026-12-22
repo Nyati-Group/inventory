@@ -2,23 +2,8 @@ import { db } from "../db";
 import { num, numOrNull } from "../utils";
 import { scoreQuotes, type QuoteInput, type Weights, type ComparisonResult } from "../engine/scoring";
 
-export async function vendorOnTimePct(vendorIds: string[]) {
-  const rows = await db.vendorRatingCriterion.findMany({
-    where: { key: "DELIVERY", rating: { vendorId: { in: vendorIds } } },
-    select: { autoScore: true, rating: { select: { vendorId: true } } },
-  });
-  const map = new Map<string, { on: number; total: number }>();
-  for (const r of rows) {
-    const m = map.get(r.rating.vendorId) ?? { on: 0, total: 0 };
-    m.total += 1;
-    if (r.autoScore >= 99.9) m.on += 1;
-    map.set(r.rating.vendorId, m);
-  }
-  return (id: string) => {
-    const m = map.get(id);
-    return m && m.total ? (m.on / m.total) * 100 : null;
-  };
-}
+import { vendorOnTimePct } from "./rating";
+export { vendorOnTimePct };
 
 export function projectWeights(s: { weightPrice: number; weightDelivery: number; weightProximity: number; weightRating: number; weightCommercial: number } | null): Weights {
   if (!s) return { price: 40, delivery: 20, proximity: 10, rating: 20, commercial: 10 };

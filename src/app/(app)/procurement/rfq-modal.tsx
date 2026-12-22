@@ -4,36 +4,99 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { ArrowLeft, ArrowRight, FileText, Send, CheckCircle2, Search } from "lucide-react";
+import { ArrowLeft, ArrowRight, FileText, Send, CheckCircle2, Search, Layers } from "lucide-react";
 import { Dialog, DialogContent, ConfirmDialog } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Textarea, Checkbox } from "@/components/ui/form";
+import { Field, Input, Textarea, Checkbox, Select } from "@/components/ui/form";
 import { Badge, Stars, Skeleton, EmptyState } from "@/components/ui/misc";
 import { getRfqFormData, sendRfq } from "@/server/actions/procurement";
-import { cn, inr, pct } from "@/lib/utils";
-import type { MaterialRow, ProjectLite } from "./procurement-table";
+import { getMaterialPlanAcrossProjects } from "@/server/actions/planning";
+import { cn, inr, pct, qty } from "@/lib/utils";
+import type { MaterialRow, ProjectLite, Horizon } from "./procurement-table";
 
 type Candidate = Extract<Awaited<ReturnType<typeof getRfqFormData>>, { ok: true }>["data"][number];
 
 const toLocalInput = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 const today = () => new Date().toISOString().slice(0, 10);
 
-export function RfqModal({ row, project, onClose }: { row: MaterialRow | null; project: ProjectLite; onClose: () => void }) {
+export function RfqModal({ row, project, projects, horizon, onClose }: { row: MaterialRow | null; project: ProjectLite; projects: ProjectLite[] | null; horizon: Horizon; onClose: () => void }) {
   return (
     <Dialog open={!!row} onOpenChange={(o) => !o && onClose()}>
       {row && (
         <DialogContent title={`Request for Quotation — ${row.name}`} description="Step-by-step: request details, then vendors." wide>
-          <RfqWizard row={row} project={project} onClose={onClose} />
+          <RfqWizard row={row} initialProject={projects?.find((p) => p.id === row.request?.projectId) ?? project} projects={projects} horizon={horizon} onClose={onClose} />
         </DialogContent>
       )}
     </Dialog>
   );
 }
 
-function RfqWizard({ row, project, onClose }: { row: MaterialRow; project: ProjectLite; onClose: () => void }) {
+type AcrossPlan = Extract<Awaited<ReturnType<typeof getMaterialPlanAcrossProjects>>, { ok: true }>["data"];
+
+/** Stock, pending deliveries and the 30/60/90-day need of this material in every project, with the recommended total. */
+function AcrossProjects({ row, horizon, projectId, onUse }: { row: MaterialRow; horizon: Horizon; projectId: string; onUse: (qty: number) => void }) {
+  const [data, setData] = React.useState<AcrossPlan | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    getMaterialPlanAcrossProjects(row.materialId).then((r) => (r.ok ? setData(r.data) : setError(r.error)));
+  }, [row.materialId]);
+  if (error) return <p className="text-sm text-danger">{error}</p>;
+  if (!data) return <Skeleton className="h-32" />;
+  const mine = data.perProject.find((p) => p.projectId === projectId);
+  return (
+    <div className="rounded-lg border border-border">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-slate-50 px-3 py-2 text-sm">
+        <Layers className="h-4 w-4 text-brand-600" />
+        <strong className="text-brand-800">{row.name} across all projects</strong>
+        <span className="text-muted">· TAT {data.total.tat.days} days{data.total.tat.source !== "actual" ? ` (${data.total.tat.source === "default" ? "default" : "lead time"})` : ""}</span>
+        {data.total.reorderBy && <span className="text-muted">· order by {new Date(data.total.reorderBy).getTime() <= Date.now() + 86_400_000 ? <strong className="text-danger">now</strong> : new Date(data.total.reorderBy).toLocaleDateString("en-IN")}</span>}
+      </div>
+      <div className="scrollbar-thin max-h-56 overflow-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr>
+              <th className="th">Project</th>
+              <th className="th text-right">Stock</th>
+              <th className="th text-right">Pending delivery</th>
+              <th className="th text-right">Need 30 d</th>
+              <th className="th text-right">Need 60 d</th>
+              <th className="th text-right">Need 90 d</th>
+              <th className="th text-right">Recommended ({horizon} d)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.perProject.map((p) => (
+              <tr key={p.projectId} className={cn(p.projectId === projectId && "bg-brand-100/40", p.status === "low" && "text-danger")}>
+                <td className="td font-medium">{p.projectName}{p.demandSource === "plan" && <Badge className="ml-1">plan</Badge>}</td>
+                <td className="td text-right tabular-nums">{qty(p.stock)}</td>
+                <td className="td text-right tabular-nums">{qty(p.pending)}</td>
+                {([30, 60, 90] as const).map((h) => <td key={h} className="td text-right tabular-nums">{qty(Math.round(p.forecast[h]))}</td>)}
+                <td className="td text-right font-semibold tabular-nums">{qty(p.recommended[horizon])}</td>
+              </tr>
+            ))}
+            <tr className="bg-brand-100/50 font-semibold">
+              <td className="td">All projects</td>
+              <td className="td text-right tabular-nums">{qty(data.total.stock, row.unit)}</td>
+              <td className="td text-right tabular-nums">{qty(data.total.pending, row.unit)}</td>
+              {([30, 60, 90] as const).map((h) => <td key={h} className="td text-right tabular-nums">{qty(Math.round(data.total.forecast[h]))}</td>)}
+              <td className="td text-right tabular-nums text-brand-800">{qty(data.total.recommended[horizon], row.unit)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div className="flex flex-wrap justify-end gap-2 border-t border-border px-3 py-2">
+        {mine && mine.recommended[horizon] > 0 && <Button size="sm" variant="secondary" onClick={() => onUse(mine.recommended[horizon])}>Use this project ({qty(mine.recommended[horizon], row.unit)})</Button>}
+        {data.total.recommended[horizon] > 0 && <Button size="sm" onClick={() => onUse(data.total.recommended[horizon])}>Order for all projects ({qty(data.total.recommended[horizon], row.unit)})</Button>}
+      </div>
+    </div>
+  );
+}
+
+function RfqWizard({ row, initialProject, projects, horizon, onClose }: { row: MaterialRow; initialProject: ProjectLite; projects: ProjectLite[] | null; horizon: Horizon; onClose: () => void }) {
   const router = useRouter();
   const [step, setStep] = React.useState<1 | 2 | 3>(1);
-  const suggested = Math.max(row.reorderLevel * 2 - row.currentQty, 0);
+  const [project, setProject] = React.useState(initialProject);
+  const suggested = row.recommended[horizon] || Math.max(row.reorderLevel * 2 - row.currentQty, 0);
   const [form, setForm] = React.useState({
     quantity: String(suggested || ""),
     expected: new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10),
@@ -114,10 +177,27 @@ function RfqWizard({ row, project, onClose }: { row: MaterialRow; project: Proje
 
       {step === 1 && (
         <div className="grid gap-3 md:grid-cols-3">
+          <div className="md:col-span-3">
+            <AcrossProjects row={row} horizon={horizon} projectId={project.id} onUse={(q) => setForm((f) => ({ ...f, quantity: String(q) }))} />
+          </div>
+          {projects && (
+            <Field label="RFQ for project" className="md:col-span-3" hint="Delivery address and vendor book come from this project.">
+              <Select
+                value={project.id}
+                onChange={(e) => {
+                  const p = projects.find((x) => x.id === e.target.value)!;
+                  setProject(p);
+                  setForm((f) => ({ ...f, address: p.siteAddress }));
+                }}
+              >
+                {projects.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.city}</option>)}
+              </Select>
+            </Field>
+          )}
           <Field label="Material"><Input value={row.name} readOnly className="bg-slate-50" /></Field>
           <Field label="Category"><Input value={row.category} readOnly className="bg-slate-50" /></Field>
           <Field label="Unit"><Input value={row.unit} readOnly className="bg-slate-50" /></Field>
-          <Field label={`Quantity (${row.unit})`} error={errors.quantity} hint={`Suggested reorder qty: ${suggested} (2 × reorder level − current)`}>
+          <Field label={`Quantity (${row.unit})`} error={errors.quantity} hint={row.recommended[horizon] ? `Recommended for the next ${horizon} days: ${suggested} (need + safety − stock − pending)` : `Suggested reorder qty: ${suggested}`}>
             <Input type="number" step="any" min="0" value={form.quantity} onChange={set("quantity")} />
           </Field>
           <Field label="Expected delivery date" error={errors.expected}>

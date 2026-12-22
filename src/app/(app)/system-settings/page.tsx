@@ -7,6 +7,7 @@ import { RFQ_PLACEHOLDERS } from "@/lib/pdf";
 import { numOrNull } from "@/lib/utils";
 import { llmAvailable, LLM_MODEL } from "@/lib/llm";
 import { vendorPortalBase, portalUrlIsLocal } from "@/lib/vendor-links";
+import { emailProviderName } from "@/lib/email/service";
 import { PageHeader } from "@/components/ui/misc";
 import { SystemSettingsView } from "./system-view";
 
@@ -23,17 +24,18 @@ export default async function SystemSettingsPage({ searchParams }: { searchParam
     db.auditLog.findMany({ orderBy: { createdAt: "desc" }, take: 500 }),
   ]);
   const providers = {
-    email: settings.demoMode ? "Demo outbox (no emails sent)" : `${process.env.EMAIL_PROVIDER ?? "smtp"} (${process.env.EMAIL_FROM ?? "EMAIL_FROM not set"})`,
+    email: `${emailProviderName() === "resend" ? "Resend" : "SMTP"} (${process.env.EMAIL_FROM ?? "EMAIL_FROM not set"})`,
     llm: llmAvailable() ? `Google Gemini (${LLM_MODEL})` : "Not configured (GEMINI_API_KEY) — rule-based extraction",
     vendorLinks: `${vendorPortalBase()}/vendor/…${portalUrlIsLocal() ? " — LOCAL ADDRESS, vendors can't open it" : ""}`,
     database: process.env.MONGODB_URI ? `MongoDB (${process.env.MONGODB_DB ?? "db from URI"})` : "MONGODB_URI not set",
     maps: process.env.MAPS_PROVIDER ?? "haversine",
     market: process.env.MARKET_RATE_PROVIDER ?? "demo",
-    storage: process.env.STORAGE_DRIVER ?? "local",
+    storage: process.env.STORAGE_DRIVER ?? "MongoDB",
+    highrise: process.env.HIGHRISE_FEED_URL ? "Highrise PO feed via Google Sheet hub (imported every 10 min while the app is in use, and daily)" : "Not configured (HIGHRISE_FEED_URL)",
   };
   return (
     <div>
-      <PageHeader title="System Settings" description="RFQ template, rating weights, email & demo mode, users and the audit log." />
+      <PageHeader title="System Settings" description="RFQ template, email & general settings, users and the audit log." />
       <SystemSettingsView
         tab={searchParams.tab ?? "template"}
         settings={settings}

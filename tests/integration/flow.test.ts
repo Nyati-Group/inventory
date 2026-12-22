@@ -143,16 +143,15 @@ describe("procurement flow: RFQ → quotes → compare → approve → PO → GR
     expect(await db.returnRequest.count({ where: { poId } })).toBe(1);
     po = await db.purchaseOrder.findUniqueOrThrow({ where: { id: poId }, include: { items: true } });
     expect(po.status).toBe("PARTIALLY_DELIVERED");
-    await recordGrn({ poId, receivedAt: new Date(), challanNo: "DC-2", items: [{ poItemId: po.items[0].id, deliveredQty: 20, acceptedQty: 20 }], qc: { specMatch: true, noDamage: true, packagingOk: true, testCertProvided: true, photoKeys: [] } }, site);
-    // 8. Full quantity accepted → PO closes automatically and the rating is computed
+    await recordGrn({ poId, receivedAt: new Date(), challanNo: "DC-2", items: [{ poItemId: po.items[0].id, deliveredQty: 20, acceptedQty: 20 }], qc: { specMatch: true, noDamage: true, packagingOk: true, testCertProvided: true, photoKeys: [] }, inspection: { qualityResult: "MINOR", gtnNo: "GTN-1", pucValid: true, vehicleFitnessValid: true, drivingLicenceValid: true, ewayBillValid: false, fastagValid: true } }, site);
+    // 8. Full quantity accepted → PO closes automatically
     expect((await db.purchaseOrder.findUniqueOrThrow({ where: { id: poId } })).status).toBe("CLOSED");
 
-    // 9. Automatic 5-pointer rating and feedback into vendor ordering
-    const rating = await db.vendorRating.findUniqueOrThrow({ where: { poId }, include: { criteria: true } });
-    expect(rating.criteria).toHaveLength(5);
-    expect(rating.stars).toBeGreaterThan(0);
-    const compliance = rating.criteria.find((c) => c.key === "COMPLIANCE")!;
-    expect(compliance.autoScore).toBeLessThan(100); // no challan scans uploaded at GRN
+    // 9. Supervisor's 4-pointer check at GRN → rating, fed back into vendor ordering
+    const check = await db.vendorInspection.findFirstOrThrow({ where: { poId } });
+    expect(check.qualityScore).toBe(12.5);
+    expect(check.legalScore).toBeCloseTo(16.67, 1);
+    expect(check.stars).toBeGreaterThan(0);
     const pv = await db.projectVendor.findUniqueOrThrow({ where: { projectId_vendorId: { projectId, vendorId: winner } } });
     const vendor = await db.vendor.findUniqueOrThrow({ where: { id: winner } });
     const after = (await vendorCandidates(projectId, materialId, expected)).find((x) => x.vendorId === winner)!;

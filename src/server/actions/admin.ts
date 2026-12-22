@@ -56,7 +56,6 @@ export async function activateTemplate(id: string) {
 }
 
 const General = z.object({
-  demoMode: z.boolean(),
   notifyNotSelected: z.boolean(),
   companyName: z.string().min(2),
   poTerms: z.string().min(10),
@@ -68,24 +67,8 @@ export async function saveGeneralSettings(input: z.infer<typeof General>) {
     const d = General.parse(input);
     const before = await getSettings();
     for (const [k, v] of Object.entries(d)) await setSetting(k as keyof typeof d, v as never);
-    await audit(user, "SystemSetting", "general", "UPDATED", { before: { demoMode: before.demoMode, notifyNotSelected: before.notifyNotSelected, companyName: before.companyName }, after: d });
+    await audit(user, "SystemSetting", "general", "UPDATED", { before: { notifyNotSelected: before.notifyNotSelected, companyName: before.companyName }, after: d });
     revalidatePath("/", "layout");
-    return undefined;
-  });
-}
-
-const RW = z
-  .object({ PRICE: z.number().int().min(0), DELIVERY: z.number().int().min(0), QUALITY: z.number().int().min(0), RESPONSIVENESS: z.number().int().min(0), COMPLIANCE: z.number().int().min(0) })
-  .refine((w) => Object.values(w).reduce((a, b) => a + b, 0) === 100, "Rating weights must sum to 100");
-
-export async function saveRatingWeights(input: z.infer<typeof RW>) {
-  return run(async () => {
-    const user = await requireRole("ADMIN");
-    const d = RW.parse(input);
-    const before = (await getSettings()).ratingWeights;
-    await setSetting("ratingWeights", d);
-    await audit(user, "SystemSetting", "ratingWeights", "UPDATED", { before, after: d });
-    revalidatePath("/system-settings");
     return undefined;
   });
 }
@@ -95,6 +78,7 @@ export async function sendTestEmail(to: string) {
     const user = await requireRole("ADMIN");
     const email = z.string().email().parse(to);
     const log = await queueEmail({ idempotencyKey: `test:${Date.now()}`, to: [email], subject: "NYATI Procurement — test email", html: layout("Test email", p(`Sent by ${user.name}. If you can read this, email delivery works.`)) });
+    if (log.status !== "SENT") throw new Error(`Email not sent: ${log.error ?? "check RESEND_API_KEY and EMAIL_FROM"}`);
     return { status: log.status };
   });
 }
@@ -104,7 +88,6 @@ export async function retryEmail(id: string) {
     await requireRole("ADMIN", "PROCUREMENT_MANAGER");
     await db.emailLog.update({ where: { id }, data: { attempts: 0, status: "QUEUED", nextAttemptAt: new Date() } });
     await deliver(id).catch(() => undefined);
-    revalidatePath("/outbox");
     return undefined;
   });
 }

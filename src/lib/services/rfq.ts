@@ -51,7 +51,7 @@ export async function vendorCandidates(projectId: string, materialId: string, ex
         serviceRadiusKm: v.serviceRadiusKm,
         rating,
         completedOrders: v.completedOrders,
-        isNew: v.completedOrders < 3 || rating === null,
+        isNew: v.completedOrders < 1 || rating === null,
         onTimePct: onTime(v.id),
         lastRate: numOrNull(v.materials[0]?.lastRate),
         preferred: v.isPreferred || pv.isPreferred,
@@ -196,7 +196,7 @@ export async function createAndSendRfq(input: SendRfqInput, user: SessionUser) {
 type EmailKind = "invite" | "reminder" | "extension" | "negotiation" | "not_selected";
 
 /** Send an RFQ-related email to one vendor. Idempotent per (rfqVendor, kind, discriminator). */
-export async function emailRfqVendor(rfqVendorId: string, kind: EmailKind, token?: string, extra?: { message?: string; discriminator?: string }) {
+export async function emailRfqVendor(rfqVendorId: string, kind: EmailKind, token?: string, extra?: { message?: string; discriminator?: string; html?: string }) {
   const rv = await db.rFQVendor.findUniqueOrThrow({
     where: { id: rfqVendorId },
     include: { vendor: true, rfq: { include: { project: true, items: { include: { material: true } } } } },
@@ -232,7 +232,7 @@ export async function emailRfqVendor(rfqVendorId: string, kind: EmailKind, token
     negotiation: {
       subject: `RFQ ${rv.rfq.number}: request to revise your quotation`,
       title: "Can you improve your offer?",
-      body: `${p(`Dear ${name},`)}${p("Thank you for your quotation. We would like to request a revision:")}${p(extra?.message ?? "Please review your price and delivery commitment.")}${p("You can submit a revised quotation through the same secure link.")}${details}${button(link, "Revise Quotation")}`,
+      body: `${p(`Dear ${name},`)}${p(extra?.html ? "Thank you for your quotation. Our response to each item is below — please submit a revised quotation for the items we could not accept." : "Thank you for your quotation. We would like to request a revision:")}${extra?.html ?? ""}${extra?.message ? p(extra.message) : extra?.html ? "" : p("Please review your price and delivery commitment.")}${p("You can submit a revised quotation through the same secure link (valid until the date below).")}${details}${button(link, "Revise Quotation")}`,
     },
     not_selected: {
       subject: `RFQ ${rv.rfq.number}: outcome`,
@@ -256,8 +256,6 @@ export async function emailRfqVendor(rfqVendorId: string, kind: EmailKind, token
     relatedId: rv.id,
     projectId: rv.rfq.projectId,
   });
-  if (log.status === "DEMO" && kind === "invite")
-    await db.rFQVendor.updateMany({ where: { id: rv.id, status: "QUEUED" }, data: { status: "SENT", sentAt: new Date() } });
   return log;
 }
 

@@ -21,7 +21,7 @@ export default async function VendorProfile({ params }: { params: { id: string }
       projects: { include: { project: true } },
       rfqVendors: { include: { rfq: { include: { items: { include: { material: true } }, project: true } }, quotation: { include: { activeVersion: true } } }, orderBy: { rfq: { createdAt: "desc" } }, take: 50 },
       purchaseOrders: { include: { project: true, items: true }, orderBy: { createdAt: "desc" }, take: 50 },
-      ratings: { include: { criteria: true, po: { select: { number: true } }, project: { select: { code: true } } }, orderBy: { createdAt: "desc" } },
+      inspections: { include: { project: { select: { code: true } } }, orderBy: { receivedDate: "desc" }, take: 200 },
     },
   });
   if (!v) notFound();
@@ -31,10 +31,8 @@ export default async function VendorProfile({ params }: { params: { id: string }
   ]);
   const rating = numOrNull(v.overallRating);
   const grade = ratingGrade(rating, v.completedOrders);
-  const avgCriteria = ["PRICE", "DELIVERY", "QUALITY", "RESPONSIVENESS", "COMPLIANCE"].map((key) => {
-    const list = v.ratings.flatMap((r) => r.criteria.filter((c) => c.key === key));
-    return { key, score: list.length ? list.reduce((s, c) => s + c.finalScore, 0) / list.length : 0 };
-  });
+  const avgOf = (f: (i: NonNullable<typeof v>["inspections"][number]) => number) => (v.inspections.length ? v.inspections.reduce((s, i) => s + f(i), 0) / v.inspections.length : 0);
+  const avgScores = { QUALITY: avgOf((i) => i.qualityScore), ENVIRONMENTAL: avgOf((i) => i.environmentalScore), LEGAL: avgOf((i) => i.legalScore), DELIVERY: avgOf((i) => i.deliveryScore) };
   const responded = v.rfqVendors.filter((r) => r.status === "RESPONDED").length;
   const spend = v.purchaseOrders.filter((p) => p.status !== "CANCELLED").reduce((s, p) => s + num(p.total), 0);
 
@@ -63,7 +61,7 @@ export default async function VendorProfile({ params }: { params: { id: string }
         }
       />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-        <Kpi label="Overall rating" value={v.completedOrders < 3 ? "New" : <Stars value={rating} size={16} />} sub={`${v.completedOrders} completed orders`} />
+        <Kpi label="Overall rating" value={!v.completedOrders ? "Not rated" : <Stars value={rating} size={16} />} sub={`${v.completedOrders} supervisor checks`} />
         <Kpi label="Total spend" value={inr(spend, false)} />
         <Kpi label="RFQs invited" value={v.rfqVendors.length} sub={`${responded} responded`} />
         <Kpi label="Lead time" value={`${v.leadTimeDays} days`} sub={`Service radius ${v.serviceRadiusKm} km`} />
@@ -100,7 +98,7 @@ export default async function VendorProfile({ params }: { params: { id: string }
                     <tr key={pv.id}>
                       <td className="td">{pv.project.name}<div className="text-xs text-muted">{pv.project.city}</div></td>
                       <td className="td text-right">{pv.distanceKm !== null ? `${Math.round(pv.distanceKm)} km` : "—"}</td>
-                      <td className="td">{pv.ratedOrders ? <Stars value={numOrNull(pv.rating)} /> : <span className="text-xs text-muted">No orders</span>}</td>
+                      <td className="td">{pv.ratedOrders ? <Stars value={numOrNull(pv.rating)} /> : <span className="text-xs text-muted">Not rated</span>}</td>
                       <td className="td">{pv.isBlacklisted && <Badge tone="danger">Blacklisted</Badge>}{pv.isPreferred && <Badge tone="success">Preferred</Badge>}{pv.notes && <div className="text-xs text-muted">{pv.notes}</div>}</td>
                     </tr>
                   ))}
@@ -165,30 +163,28 @@ export default async function VendorProfile({ params }: { params: { id: string }
         </TabsContent>
         <TabsContent value="ratings">
           <div className="grid gap-4 lg:grid-cols-[320px_1fr]">
-            <Card title="Average by pointer">
-              {v.ratings.length ? <RatingBreakdown criteria={avgCriteria} /> : <p className="text-sm text-muted">No completed orders yet.</p>}
-              <div className="mt-4 text-xs text-muted">Trend</div>
-              <RatingSparkline points={[...v.ratings].reverse().map((r) => ({ date: r.createdAt.toISOString(), stars: r.stars }))} />
+            <Card title="Average by pointer (25 % each)">
+              {v.inspections.length ? <RatingBreakdown scores={avgScores} /> : <p className="text-sm text-muted">No supervisor checks yet.</p>}
+              <div className="mt-4 text-xs text-muted">Trend (oldest → newest)</div>
+              <RatingSparkline points={[...v.inspections].reverse().map((r) => ({ label: fmtDate(r.receivedDate), stars: r.stars }))} />
             </Card>
-            <Card title="Order-by-order">
+            <Card title="Delivery-by-delivery (site supervisor checks)">
               <table className="w-full text-sm">
-                <thead><tr><th className="th">Date</th><th className="th">PO</th><th className="th">Project</th><th className="th">Stars</th><th className="th">Price</th><th className="th">Delivery</th><th className="th">Quality</th><th className="th">Resp.</th><th className="th">Compl.</th></tr></thead>
+                <thead><tr><th className="th">Delivered</th><th className="th">Project</th><th className="th">PO / material</th><th className="th">Stars</th><th className="th">Quality</th><th className="th">Env.</th><th className="th">Legal</th><th className="th">Delivery</th><th className="th">Checked by</th></tr></thead>
                 <tbody>
-                  {v.ratings.map((r) => {
-                    const c = (k: string) => r.criteria.find((x) => x.key === k)?.finalScore ?? 0;
-                    return (
-                      <tr key={r.id}>
-                        <td className="td">{fmtDate(r.createdAt)}</td>
-                        <td className="td text-xs">{r.po.number}</td>
-                        <td className="td">{r.project.code}</td>
-                        <td className="td"><Stars value={r.stars} />{r.overriddenById && <Badge className="ml-1">Adjusted</Badge>}</td>
-                        {["PRICE", "DELIVERY", "QUALITY", "RESPONSIVENESS", "COMPLIANCE"].map((k) => <td key={k} className="td tabular-nums">{(c(k) / 20).toFixed(1)}</td>)}
-                      </tr>
-                    );
-                  })}
+                  {v.inspections.map((r) => (
+                    <tr key={r.id}>
+                      <td className="td">{fmtDate(r.receivedDate)}</td>
+                      <td className="td">{r.project.code}</td>
+                      <td className="td text-xs">{r.highrisePoNo ?? (r.poId ? "App PO" : "")}<div className="text-muted">{r.material}</div></td>
+                      <td className="td"><Stars value={r.stars} /></td>
+                      {[r.qualityScore, r.environmentalScore, r.legalScore, r.deliveryScore].map((s, k) => <td key={k} className="td tabular-nums">{Math.round(s * 10) / 10}</td>)}
+                      <td className="td text-xs">{r.checkedByName}</td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
-              {!v.ratings.length && <EmptyState title="No ratings yet" description="Ratings are computed automatically when an order is closed." />}
+              {!v.inspections.length && <EmptyState title="No ratings yet" description="Site supervisors rate each delivery (quality, environmental, legal, delivery timeline) at GRN or from Deliveries." />}
             </Card>
           </div>
         </TabsContent>

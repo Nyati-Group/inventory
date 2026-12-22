@@ -11,8 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, Textarea, Select, Checkbox } from "@/components/ui/form";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { DataTable } from "@/components/data-table";
-import { saveRfqTemplate, activateTemplate, saveGeneralSettings, saveRatingWeights, sendTestEmail, saveUser } from "@/server/actions/admin";
-import { POINTER_LABELS, POINTER_ORDER } from "@/components/rating-widgets";
+import { saveRfqTemplate, activateTemplate, saveGeneralSettings, sendTestEmail, saveUser } from "@/server/actions/admin";
 import { fmtDateTime } from "@/lib/utils";
 
 type Template = { id: string; version: number; name: string; kind: string; isActive: boolean; terms: string; createdAt: string; rfqs: number; fileUrl: string | null };
@@ -21,7 +20,7 @@ type Audit = { id: string; at: string; actor: string; entity: string; entityId: 
 
 export function SystemSettingsView(p: {
   tab: string;
-  settings: { demoMode: boolean; notifyNotSelected: boolean; companyName: string; poTerms: string; ratingWeights: Record<string, number> };
+  settings: { notifyNotSelected: boolean; companyName: string; poTerms: string };
   providers: Record<string, string>;
   placeholders: string[];
   templates: Template[];
@@ -34,13 +33,11 @@ export function SystemSettingsView(p: {
     <Tabs defaultValue={p.tab}>
       <TabsList>
         <TabsTrigger value="template">RFQ template</TabsTrigger>
-        <TabsTrigger value="rating">Rating weights</TabsTrigger>
         <TabsTrigger value="general">Email & general</TabsTrigger>
         <TabsTrigger value="users">Users ({p.users.length})</TabsTrigger>
         <TabsTrigger value="audit">Audit log</TabsTrigger>
       </TabsList>
       <TabsContent value="template"><TemplateTab {...p} /></TabsContent>
-      <TabsContent value="rating"><RatingTab weights={p.settings.ratingWeights} /></TabsContent>
       <TabsContent value="general"><GeneralTab settings={p.settings} providers={p.providers} /></TabsContent>
       <TabsContent value="users"><UsersTab users={p.users} projects={p.projects} /></TabsContent>
       <TabsContent value="audit"><AuditTab rows={p.audit} /></TabsContent>
@@ -122,29 +119,7 @@ function TemplateTab({ templates, placeholders }: { templates: Template[]; place
   );
 }
 
-function RatingTab({ weights }: { weights: Record<string, number> }) {
-  const { pending, act } = useAct();
-  const [w, setW] = React.useState(weights);
-  const sum = Object.values(w).reduce((a, b) => a + b, 0);
-  return (
-    <Card title="Vendor rating — 5 pointers">
-      <p className="mb-4 text-sm text-muted">Applied to ratings computed after saving. Stars = score ÷ 20. Overall rating is a rolling average with exponential decay (recent orders weigh more).</p>
-      <div className="max-w-xl space-y-3">
-        {POINTER_ORDER.map((k) => (
-          <div key={k} className="flex items-center gap-3">
-            <label htmlFor={`rw-${k}`} className="w-72 text-sm">{POINTER_LABELS[k]}</label>
-            <input id={`rw-${k}`} type="range" min={0} max={100} value={w[k]} onChange={(e) => setW({ ...w, [k]: Number(e.target.value) })} className="flex-1 accent-brand-600" />
-            <Input type="number" value={w[k]} onChange={(e) => setW({ ...w, [k]: Number(e.target.value) })} className="w-20" aria-label={`${POINTER_LABELS[k]} weight`} />
-          </div>
-        ))}
-        <p className={sum === 100 ? "text-xs text-success" : "text-xs text-danger"}>Total {sum}{sum === 100 ? " ✓" : " — must equal 100"}</p>
-        <Button disabled={sum !== 100} loading={pending} onClick={() => act(() => saveRatingWeights(w as never), "Rating weights saved")}>Save weights</Button>
-      </div>
-    </Card>
-  );
-}
-
-function GeneralTab({ settings, providers }: { settings: { demoMode: boolean; notifyNotSelected: boolean; companyName: string; poTerms: string }; providers: Record<string, string> }) {
+function GeneralTab({ settings, providers }: { settings: { notifyNotSelected: boolean; companyName: string; poTerms: string }; providers: Record<string, string> }) {
   const { pending, act } = useAct();
   const [s, setS] = React.useState(settings);
   const [testTo, setTestTo] = React.useState("");
@@ -152,7 +127,6 @@ function GeneralTab({ settings, providers }: { settings: { demoMode: boolean; no
     <div className="grid gap-4 xl:grid-cols-2">
       <Card title="General">
         <div className="space-y-3">
-          <label className="flex items-start gap-2 text-sm"><Checkbox checked={s.demoMode} onChange={(e) => setS({ ...s, demoMode: e.target.checked })} /> <span><strong>Demo mode</strong> — emails are not sent; they appear in the Demo Outbox with working vendor links.</span></label>
           <label className="flex items-center gap-2 text-sm"><Checkbox checked={s.notifyNotSelected} onChange={(e) => setS({ ...s, notifyNotSelected: e.target.checked })} /> Send “not selected” emails (global switch; projects can also opt out)</label>
           <Field label="Company name on documents"><Input value={s.companyName} onChange={(e) => setS({ ...s, companyName: e.target.value })} /></Field>
           <Field label="Purchase order terms & conditions"><Textarea rows={6} value={s.poTerms} onChange={(e) => setS({ ...s, poTerms: e.target.value })} /></Field>
@@ -167,12 +141,13 @@ function GeneralTab({ settings, providers }: { settings: { demoMode: boolean; no
           <dt className="text-muted">Market rates</dt><dd>{providers.market}</dd>
           <dt className="text-muted">File storage</dt><dd>{providers.storage}</dd>
           <dt className="text-muted">Database</dt><dd>{providers.database}</dd>
+          <dt className="text-muted">Highrise ERP</dt><dd>{providers.highrise}</dd>
           <dt className="text-muted">Vendor links</dt><dd className="break-all">{providers.vendorLinks}</dd>
         </dl>
         <p className="mt-3 text-xs text-muted">See README → “Swapping providers”. External failures degrade gracefully (haversine distance, rule-based extraction, cached market rates, email retries).</p>
         <div className="mt-4 flex items-end gap-2">
           <Field label="Send a test email to" className="flex-1"><Input type="email" value={testTo} onChange={(e) => setTestTo(e.target.value)} /></Field>
-          <Button variant="secondary" disabled={!testTo} loading={pending} onClick={() => act(() => sendTestEmail(testTo), settings.demoMode ? "Queued to demo outbox" : "Test email sent")}><Mail className="h-4 w-4" /> Send</Button>
+          <Button variant="secondary" disabled={!testTo} loading={pending} onClick={() => act(() => sendTestEmail(testTo), "Test email sent")}><Mail className="h-4 w-4" /> Send</Button>
         </div>
       </Card>
     </div>
@@ -221,7 +196,7 @@ function UserDialog({ user, projects, onClose }: { user: User | "new" | null; pr
           <Field label="Email"><Input name="email" type="email" defaultValue={u?.email} required /></Field>
           <Field label="Role">
             <Select name="role" defaultValue={u?.role ?? "PROCUREMENT_MANAGER"}>
-              <option value="ADMIN">Admin</option><option value="PROCUREMENT_MANAGER">Procurement Manager</option><option value="APPROVER">Approver</option><option value="SITE_ENGINEER">Site / Store Engineer</option>
+              <option value="ADMIN">Admin</option><option value="PROCUREMENT_MANAGER">Procurement Manager</option><option value="APPROVER">Approver</option><option value="SITE_ENGINEER">Site Supervisor / Store Engineer</option>
             </Select>
           </Field>
           <Field label="Approval limit (₹)" hint="Informational for approvers"><Input name="approvalLimit" type="number" min="0" defaultValue={u?.approvalLimit ?? ""} /></Field>
