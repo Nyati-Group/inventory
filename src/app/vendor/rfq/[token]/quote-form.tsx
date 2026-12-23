@@ -51,7 +51,13 @@ export function VendorQuoteForm({ token, unit, quantity, isRevision }: { token: 
     const j = (await res?.json().catch(() => null)) as (Prefill & { error?: string }) | null;
     if (seq !== readSeq.current) return; // a newer file was chosen meanwhile
     setReading(false);
-    if (!res?.ok || !j || j.error) return setPrefill({ filled: [], notes: [j?.error ?? "Could not read the quotation — please type the key figures."], confidence: 0, method: "none" });
+    if (!res?.ok || !j || j.error)
+      return setPrefill({
+        filled: [],
+        notes: [j?.error ?? (res && res.status >= 502 ? "Reading took too long — please try again, or type the key figures." : "Could not read the quotation — please type the key figures.")],
+        confidence: 0,
+        method: "none",
+      });
     const filled: string[] = [];
     for (const name of PREFILL_FIELDS) {
       const el = form.elements.namedItem(name) as HTMLInputElement | HTMLTextAreaElement | null;

@@ -10,7 +10,10 @@ export interface PrefillResult {
   notes: string[];
 }
 
-const round = (n: number, dp = 2) => Math.round(n * 10 ** dp) / 10 ** dp;
+/** Max time for the AI read before falling back (the prefill route's maxDuration is 60 s). */
+const AI_BUDGET_MS = 25_000;
+
+const round =(n: number, dp = 2) => Math.round(n * 10 ** dp) / 10 ** dp;
 const pos = (n: number | undefined) => (typeof n === "number" && n > 0 ? n : null);
 
 /**
@@ -33,11 +36,20 @@ export async function prefillQuotation(ctx: RfqContext, source: { text?: string;
   let ex: Extraction | null = null;
   let method: PrefillResult["method"] = "none";
   if (llmAvailable() && (text || pdf || image)) {
+    // The vendor is waiting on the form and the route has a hard time limit (Gemini retries on
+    // overload can take far longer) — give the AI a fixed budget, then fall back to basic matching.
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      ex = await llmExtract(ctx, { text: text || undefined, pdf, image });
+      ex = await Promise.race([
+        llmExtract(ctx, { text: text || undefined, pdf, image }),
+        new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("AI read timed out")), AI_BUDGET_MS))),
+      ]);
       method = "ai";
-    } catch {
+    } catch (e) {
+      console.warn("[prefill] AI read failed:", (e as Error).message);
       notes.push("The AI reader is busy right now — filled what we could with basic matching.");
+    } finally {
+      clearTimeout(timer);
     }
   }
   if (!ex && text) {

@@ -126,8 +126,23 @@ function lineWith(text: string, re: RegExp) {
   return line ? line.replace(re, "").replace(/^[\s:\-–]+/, "").trim() : "";
 }
 
+/**
+ * Flatten Markdown (e.g. a quotation written by ChatGPT): drop **bold**, headings and table separator
+ * rows, and turn table rows "| Unit rate | ₹1,250 |" into "Unit rate: ₹1,250" so the patterns below match.
+ */
+function normalizeText(text: string) {
+  return text
+    .replace(/\u00a0/g, " ")
+    .replace(/\*\*|__|`/g, "")
+    .split(/\r?\n/)
+    .filter((l) => !/^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l))
+    .map((l) => l.replace(/^\s*#{1,6}\s+/, ""))
+    .map((l) => (/^\s*\|.*\|\s*$/.test(l) ? l.trim().replace(/^\|\s*|\s*\|$/g, "").split(/\s*\|\s*/).join(": ") : l))
+    .join("\n");
+}
+
 export function heuristicExtract(text: string, ctx: RfqContext): Extraction {
-  const t = text.replace(/\u00a0/g, " ");
+  const t = normalizeText(text);
   const unitRate = find(t, new RegExp(String.raw`(?:unit\s*rate|rate\s*per\s*\w+|rate)\s*(?:\(.*?\))?\s*[:=\-]?\s*${NUM}`, "i"));
   const qtyMatch = t.match(/(?:qty|quantity)\s*[:=\-]?\s*([\d,]+(?:\.\d+)?)\s*([a-zA-Z³.]+)?/i);
   const quantity = qtyMatch ? toNum(qtyMatch[1]) : 0;

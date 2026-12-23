@@ -62,6 +62,34 @@ describe("rule-based quotation extraction", () => {
     expect(e.payment_terms).toMatch(/30 days/);
     expect(e.confidence).toBeGreaterThanOrEqual(0.7);
   });
+  it("reads a Markdown quotation with bold labels and a table", () => {
+    const md = [
+      "# SUPPLIER QUOTATION",
+      "",
+      "**Supplier:** Shree Ganesh Building Materials",
+      "**RFQ Number:** RFQ-ELENOR-2026-0003",
+      "",
+      "| Field | Quotation |",
+      "|---|---|",
+      "| Quantity | 2000 bags |",
+      "| Unit Rate | ₹372 per bag |",
+      "| GST | 28% |",
+      "| Freight Charges | ₹8,000 |",
+      "| Grand Total | ₹9,60,320 |",
+      "| Delivery | Within 3 days |",
+      "| Payment Terms | 30 days credit |",
+      "| Validity | 15 days |",
+    ].join("\n");
+    const e = heuristicExtract(md, ctx);
+    expect(e.items[0].unit_rate).toBe(372);
+    expect(e.items[0].quantity).toBe(2000);
+    expect(e.items[0].gst_percent).toBe(28);
+    expect(e.freight).toBe(8000);
+    expect(e.grand_total).toBe(960_320);
+    expect(e.delivery_days).toBe(3);
+    expect(e.validity_days).toBe(15);
+    expect(e.payment_terms).toMatch(/30 days/);
+  });
   it("gives low confidence when key fields are missing", () => {
     expect(heuristicExtract("We can supply cement, please call.", ctx).confidence).toBeLessThan(0.7);
   });
