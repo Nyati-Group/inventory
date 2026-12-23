@@ -6,6 +6,7 @@ import { EmptyState, PageHeader } from "@/components/ui/misc";
 import { PoList } from "./po-list";
 import { NewPoButton } from "./new-po-dialog";
 import HighrisePurchaseOrders from "@/components/highrise/HighrisePurchaseOrders";
+import { highriseEnabled } from "@/lib/highrise/service";
 
 export const metadata = { title: "Purchase Orders" };
 
@@ -35,15 +36,17 @@ export default async function PurchaseOrdersPage() {
     createdAt: p.createdAt.toISOString(),
   }));
   const drafts = rows.filter((r) => r.status === "DRAFT").length;
+  // Integration off: the Highrise table still shows lines stored earlier (or none → hidden).
+  const highrise = (await highriseEnabled()) || (await db.highrisePOLine.count()) > 0;
   return (
     <div>
       <PageHeader
         title="Purchase Orders"
-        description={`${label} — live from Highrise ERP, plus POs raised in this app.`}
+        description={highrise ? `${label}: live from Highrise ERP, plus POs raised in this app.` : `${label}: POs raised in this app.`}
         actions={can(user, "createPo") && <NewPoButton projects={projects.map((p) => ({ id: p.id, name: p.name }))} defaultProjectId={project?.id ?? null} />}
       />
-      <HighrisePurchaseOrders defaultProject={all ? undefined : project?.name} />
-      <div className="mt-8">
+      {highrise && <HighrisePurchaseOrders defaultProject={all ? undefined : project?.name} />}
+      <div className={highrise ? "mt-8" : undefined}>
         <h2 className="mb-1 text-base font-semibold text-ink">Created in this app{drafts ? ` · ${drafts} awaiting approval` : ""}</h2>
         <p className="mb-3 text-sm text-muted">From approved quotations or raised directly with New PO. Draft → Approved → Sent → Accepted → Delivered → Closed.</p>
         <PoList rows={rows} showProject={all} />

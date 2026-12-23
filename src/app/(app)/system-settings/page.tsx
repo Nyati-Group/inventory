@@ -31,7 +31,7 @@ export default async function SystemSettingsPage({ searchParams }: { searchParam
     maps: process.env.MAPS_PROVIDER ?? "haversine",
     market: process.env.MARKET_RATE_PROVIDER ?? "demo",
     storage: process.env.STORAGE_DRIVER ?? "MongoDB",
-    highrise: process.env.HIGHRISE_FEED_URL ? "Highrise PO feed via Google Sheet hub (imported every 10 min while the app is in use, and daily)" : "Not configured (HIGHRISE_FEED_URL)",
+    highrise: !settings.highriseEnabled ? "Switched off: manual mode (turn on under General)" : process.env.HIGHRISE_FEED_URL ? "Highrise PO feed via Google Sheet hub (imported every 10 min while the app is in use, and daily)" : "Not configured (HIGHRISE_FEED_URL)",
   };
   return (
     <div>

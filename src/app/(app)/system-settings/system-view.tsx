@@ -20,7 +20,7 @@ type Audit = { id: string; at: string; actor: string; entity: string; entityId: 
 
 export function SystemSettingsView(p: {
   tab: string;
-  settings: { notifyNotSelected: boolean; companyName: string; poTerms: string };
+  settings: { notifyNotSelected: boolean; companyName: string; poTerms: string; highriseEnabled: boolean };
   providers: Record<string, string>;
   placeholders: string[];
   templates: Template[];
@@ -119,7 +119,7 @@ function TemplateTab({ templates, placeholders }: { templates: Template[]; place
   );
 }
 
-function GeneralTab({ settings, providers }: { settings: { notifyNotSelected: boolean; companyName: string; poTerms: string }; providers: Record<string, string> }) {
+function GeneralTab({ settings, providers }: { settings: { notifyNotSelected: boolean; companyName: string; poTerms: string; highriseEnabled: boolean }; providers: Record<string, string> }) {
   const { pending, act } = useAct();
   const [s, setS] = React.useState(settings);
   const [testTo, setTestTo] = React.useState("");
@@ -128,6 +128,13 @@ function GeneralTab({ settings, providers }: { settings: { notifyNotSelected: bo
       <Card title="General">
         <div className="space-y-3">
           <label className="flex items-center gap-2 text-sm"><Checkbox checked={s.notifyNotSelected} onChange={(e) => setS({ ...s, notifyNotSelected: e.target.checked })} /> Send “not selected” emails (global switch; projects can also opt out)</label>
+          <label className="flex items-start gap-2 text-sm">
+            <Checkbox checked={s.highriseEnabled} onChange={(e) => setS({ ...s, highriseEnabled: e.target.checked })} />
+            <span>
+              Highrise ERP integration
+              <span className="block text-xs text-muted">Off = POs, deliveries, stock and ratings are entered manually in this app; nothing is pulled from Highrise.</span>
+            </span>
+          </label>
           <Field label="Company name on documents"><Input value={s.companyName} onChange={(e) => setS({ ...s, companyName: e.target.value })} /></Field>
           <Field label="Purchase order terms & conditions"><Textarea rows={6} value={s.poTerms} onChange={(e) => setS({ ...s, poTerms: e.target.value })} /></Field>
           <Button loading={pending} onClick={() => act(() => saveGeneralSettings(s), "Settings saved")}>Save</Button>

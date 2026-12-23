@@ -5,10 +5,13 @@ export interface SystemSettings {
   companyName: string;
   defaultTerms: string;
   poTerms: string;
+  /** Pull POs from the Highrise feed. Off = everything is entered manually in this app. */
+  highriseEnabled: boolean;
 }
 
 const DEFAULTS: SystemSettings = {
   notifyNotSelected: true,
+  highriseEnabled: true,
   companyName: "NYATI",
   defaultTerms: [
     "1. Prices must be inclusive of all charges up to the delivery address unless stated separately.",

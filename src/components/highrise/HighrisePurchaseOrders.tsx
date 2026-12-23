@@ -155,6 +155,7 @@ export default function HighrisePurchaseOrders({ defaultProject = '' }: { defaul
     URL.revokeObjectURL(a.href);
   };
 
+  const manual = meta?.status === 'MANUAL';
   const expired = meta?.status === 'SESSION_EXPIRED' || meta?.status === 'NO_TAB';
   const live = !!meta && !expired && !meta.isStale && meta.status === 'OK';
   const sortBy = (key: SortKey) => setSort((s) => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : key === 'poDate' ? -1 : 1 }));
@@ -198,10 +199,17 @@ export default function HighrisePurchaseOrders({ defaultProject = '' }: { defaul
             {projects.map((p) => <option key={p} value={p}>{p}</option>)}
           </select>
           <div className="ml-auto flex items-center gap-2">
-            <span className={`${pill} ${live ? TONE.green : TONE.amber}`} title={meta?.lastSyncAt ? new Date(meta.lastSyncAt).toLocaleString() : ''}>
-              <span className={`h-1.5 w-1.5 rounded-full ${live ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-              {live ? `Live from Highrise · ${ago(meta?.lastSyncAt)}` : expired ? 'Highrise sync paused' : `Last sync ${ago(meta?.lastSyncAt)}`}
-            </span>
+            {manual ? (
+              <span className={`${pill} ${TONE.slate}`} title="Turn the integration on in System Settings → General">
+                <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
+                Highrise sync off · stored data
+              </span>
+            ) : (
+              <span className={`${pill} ${live ? TONE.green : TONE.amber}`} title={meta?.lastSyncAt ? new Date(meta.lastSyncAt).toLocaleString() : ''}>
+                <span className={`h-1.5 w-1.5 rounded-full ${live ? 'bg-emerald-500' : 'bg-amber-500'}`} />
+                {live ? `Live from Highrise · ${ago(meta?.lastSyncAt)}` : expired ? 'Highrise sync paused' : `Last sync ${ago(meta?.lastSyncAt)}`}
+              </span>
+            )}
             <button onClick={exportCsv} className="inline-flex h-9 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-border bg-white px-3 text-sm font-medium transition-colors hover:bg-slate-50">
               CSV
             </button>

@@ -13,6 +13,7 @@
     "db:push": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/prisma.mjs db push",
     "db:seed": "npm run db:push -- --skip-generate && node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON prisma/seed.ts",
     "db:sample": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON prisma/seed.ts --keep",
+    "seed:demo": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/seed-demo.ts",
     "create-admin": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/create-admin.mjs",
     "setup-db": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/setup-db.mjs",
     "test-email": "node scripts/send-test-email.mjs",

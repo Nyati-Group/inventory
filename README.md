@@ -40,6 +40,29 @@ Requires **Node ≥ 22.3** and a **MongoDB replica set**: MongoDB Atlas (any tie
 
 1 company · 3 projects (Pune, Bengaluru, Navi Mumbai) · 25 materials · 12 vendors with per-project distances · 12 months of purchase-rate history · 38 closed orders with GRNs and 5-pointer ratings · 2 live RFQs with quotations submitted as **typed text, PDF and DOCX** (parsed by the job runner about 10 s after the app starts) · one accepted PO in transit, ready for a GRN · low-stock materials.
 
+### Client demo database (`npm run seed:demo`)
+
+For presentations without Highrise: `npm run seed:demo` creates (or re-creates) a separate database named `procurement-demo` on the same cluster. It **wipes only that database**: the script refuses any name that doesn't contain "demo". It never touches the production database.
+
+- **Login:** a single login, `admin@nyati.in`, using the password from `QUICK_LOGIN_ACCOUNTS` (or pass `--password "…"`).
+- **Contents:**
+  - the 4 projects (Evania, Evoque, Emblem, Elenor);
+  - 25 materials and 12 vendors;
+  - 12 months of rates;
+  - stock with weekly site issues, with some materials low on purpose;
+  - a 4-month project plan and estimates (BOQ);
+  - about 65 closed POs with GRNs and supervisor checks, covering 5 quarters of ratings;
+  - one PO partly delivered and late, one in transit, one sent, and two drafts awaiting approval;
+  - RFQs at every stage: sent; compared, with a negotiation round and a revised offer; awaiting approval; ordered;
+  - sample Highrise PO lines.
+- **Highrise integration:** switched off in the demo database, so nothing real is pulled into it.
+- **Vendor emails:** Resend's test inbox (`delivered+…@resend.dev`). Change a vendor's email to your own to receive the RFQ mails yourself.
+- **Using it:** set `MONGODB_DB="procurement-demo"` (locally or in Vercel) and restart or redeploy. Set it back to the production database name afterwards.
+
+### Manual mode (no Highrise)
+
+**System Settings → General → Highrise ERP integration.** Turn it off and nothing is pulled from Highrise. Projects, vendors, materials, stock, POs (New PO), GRNs, supervisor checks, the plan and estimates are all entered in the app. PO lines already imported stay visible. The switch is stored per database.
+
 ---
 
 ## Vendor links: what they need
@@ -88,6 +111,7 @@ The same flow runs as an automated test: `npm run test:flow` (against the databa
 | `npm run dev` / `build` / `start` | Next.js |
 | `npm run db:push` | create or update collections and indexes in MongoDB (safe, keeps data) |
 | `npm run db:seed` | `db:push` + **wipe** + load demo data |
+| `npm run seed:demo` | (re)create the separate `procurement-demo` database with client-demo data (wipes only that database) |
 | `npm run db:up` | local MongoDB replica set via Docker |
 | `npm run db:studio` | Prisma Studio (browse data) |
 | `npm run create-admin -- <email> "<name>" "<password>"` | create or reset an admin user |
