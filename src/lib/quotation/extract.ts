@@ -1,36 +1,52 @@
 import { z } from "zod";
 import { llmAvailable, llmJson, type LlmPart } from "../llm";
 
-/** The strict extraction contract (§7). */
+/**
+ * Lenient field types: one odd value from the model ("₹1,200", "5%", null, a missing field) must not
+ * throw away the whole extraction — clean it up, or fall back to 0 / "".
+ */
+const n = z.preprocess((v) => {
+  if (typeof v === "string") {
+    const m = v.replace(/,/g, "").match(/-?\d+(?:\.\d+)?/);
+    return m ? Number(m[0]) : 0;
+  }
+  return typeof v === "number" && Number.isFinite(v) ? v : 0;
+}, z.number());
+const s = z.preprocess((v) => (v === null || v === undefined ? "" : String(v)), z.string());
+
+/** The extraction contract (§7). */
 export const ExtractionSchema = z.object({
-  vendor_name: z.string(),
-  quotation_no: z.string(),
-  date: z.string(),
-  items: z.array(
-    z.object({
-      description: z.string(),
-      unit: z.string(),
-      quantity: z.number(),
-      unit_rate: z.number(),
-      gst_percent: z.number(),
-      amount: z.number(),
-    }),
+  vendor_name: s,
+  quotation_no: s,
+  date: s,
+  items: z.preprocess(
+    (v) => (Array.isArray(v) ? v : []),
+    z.array(
+      z.object({
+        description: s,
+        unit: s,
+        quantity: n,
+        unit_rate: n,
+        gst_percent: n,
+        amount: n,
+      }),
+    ),
   ),
-  freight: z.number(),
-  loading_charges: z.number(),
-  other_charges: z.number(),
-  subtotal: z.number(),
-  gst_total: z.number(),
-  grand_total: z.number(),
-  delivery_days: z.number(),
-  delivery_date: z.string(),
-  payment_terms: z.string(),
-  validity_days: z.number(),
-  warranty: z.string(),
-  incoterms_or_delivery_basis: z.string(),
-  deviations_or_exclusions: z.string(),
-  confidence: z.number().min(0).max(1),
-  extraction_notes: z.string(),
+  freight: n,
+  loading_charges: n,
+  other_charges: n,
+  subtotal: n,
+  gst_total: n,
+  grand_total: n,
+  delivery_days: n,
+  delivery_date: s,
+  payment_terms: s,
+  validity_days: n,
+  warranty: s,
+  incoterms_or_delivery_basis: s,
+  deviations_or_exclusions: s,
+  confidence: n.transform((c) => Math.min(1, Math.max(0, c > 1 && c <= 100 ? c / 100 : c))),
+  extraction_notes: s,
 });
 export type Extraction = z.infer<typeof ExtractionSchema>;
 

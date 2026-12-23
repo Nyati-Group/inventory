@@ -1,8 +1,8 @@
 import { ApiError, GoogleGenAI, ThinkingLevel } from "@google/genai";
-import type { ZodType } from "zod";
+import type { ZodType, ZodTypeDef } from "zod";
 
 // Google Gemini (GEMINI_API_KEY) for quotation extraction and market-price extraction.
-export const LLM_MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+export const LLM_MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash";
 
 export function llmAvailable() {
   return !!process.env.GEMINI_API_KEY;
@@ -40,7 +40,7 @@ export async function llmJson<T>(opts: {
   system: string;
   parts: LlmPart[];
   schema: Record<string, unknown>;
-  validate: ZodType<T>;
+  validate: ZodType<T, ZodTypeDef, unknown>;
   /** Let Gemini search Google before answering (grounded, live web results). */
   webSearch?: boolean;
   /** Low thinking budget: much faster for straightforward extraction (the vendor is waiting on the form). */

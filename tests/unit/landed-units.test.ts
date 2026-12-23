@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { computeLanded } from "@/lib/engine/landed-cost";
 import { canonicalUnit, convertRate, convertQty, sameDimension } from "@/lib/engine/units";
-import { heuristicExtract } from "@/lib/quotation/extract";
+import { heuristicExtract, ExtractionSchema } from "@/lib/quotation/extract";
 import { mongoUrl } from "@/lib/mongo-url";
 import { rfqVendorLink, poVendorLink, rfqLinkExpiry, portalUrlIsLocal, whatsappShareUrl } from "@/lib/vendor-links";
 
@@ -89,6 +89,24 @@ describe("rule-based quotation extraction", () => {
     expect(e.delivery_days).toBe(3);
     expect(e.validity_days).toBe(15);
     expect(e.payment_terms).toMatch(/30 days/);
+  });
+  it("accepts messy AI output instead of rejecting the whole extraction", () => {
+    const r = ExtractionSchema.safeParse({
+      vendor_name: null,
+      items: [{ description: "Aggregate", unit: "m3", quantity: "106", unit_rate: "₹1,200", gst_percent: "5%", amount: null }],
+      freight: "6,500",
+      grand_total: 141560,
+      payment_terms: "30 days",
+      confidence: 95,
+    });
+    expect(r.success).toBe(true);
+    if (!r.success) return;
+    expect(r.data.items[0].unit_rate).toBe(1200);
+    expect(r.data.items[0].gst_percent).toBe(5);
+    expect(r.data.freight).toBe(6500);
+    expect(r.data.vendor_name).toBe("");
+    expect(r.data.loading_charges).toBe(0);
+    expect(r.data.confidence).toBe(0.95);
   });
   it("gives low confidence when key fields are missing", () => {
     expect(heuristicExtract("We can supply cement, please call.", ctx).confidence).toBeLessThan(0.7);
