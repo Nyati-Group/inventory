@@ -56,7 +56,8 @@ For presentations without Highrise: `npm run seed:demo` creates (or re-creates) 
   - RFQs at every stage: sent; compared, with a negotiation round and a revised offer; awaiting approval; ordered;
   - sample Highrise PO lines.
 - **Highrise integration:** switched off in the demo database, so nothing real is pulled into it.
-- **Vendor emails:** Resend's test inbox (`delivered+…@resend.dev`). Change a vendor's email to your own to receive the RFQ mails yourself.
+- **Vendor emails:** with `DEMO_VENDOR_EMAIL="you@gmail.com"` in `.env`, vendors get `you+vendorname@gmail.com` (Gmail delivers these to your inbox), and **System Settings → General → Send all emails to** is set to that inbox. Without it, Resend's test inbox (`delivered+…@resend.dev`) is used and nothing reaches a person.
+- **Demoing from another account:** a colleague changes **Send all emails to** to their own address. Every email (to vendors and to staff) then goes to their inbox, and the subject shows who it was meant for. Vendor details can also be edited under **Vendors → vendor → Edit**.
 - **Using it:** set `MONGODB_DB="procurement-demo"` (locally or in Vercel) and restart or redeploy. Set it back to the production database name afterwards.
 
 ### Manual mode (no Highrise)

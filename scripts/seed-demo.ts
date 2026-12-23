@@ -147,8 +147,14 @@ const VENDORS: V[] = [
 ];
 const SUPERVISORS = ["R. Jadhav (site supervisor)", "S. Kale (site supervisor)", "P. More (site supervisor)", "A. Shaikh (site supervisor)"];
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 24);
-// Resend test inbox: accepted and marked delivered, nothing reaches a real person. Change to a real address to receive mails.
-const vendorEmail = (name: string) => `delivered+${slug(name)}@resend.dev`;
+// Vendor emails: DEMO_VENDOR_EMAIL (.env) or --vendor-email → name+vendor@domain (Gmail delivers +tags to the same inbox),
+// and that address is also set as "Send all emails to". Without it: Resend's test inbox (nothing reaches a person).
+const DEMO_INBOX = (arg("vendor-email") ?? process.env.DEMO_VENDOR_EMAIL ?? "").trim();
+const vendorEmail = (name: string) => {
+  if (!DEMO_INBOX) return `delivered+${slug(name)}@resend.dev`;
+  const [local, domain] = DEMO_INBOX.split("@");
+  return `${local}+${slug(name).slice(0, 16)}@${domain}`;
+};
 const vehicleNo = () => `MH${pick(["12", "14", "42", "46"])} ${String.fromCharCode(65 + Math.floor(rand() * 26))}${String.fromCharCode(65 + Math.floor(rand() * 26))} ${Math.floor(1000 + rand() * 8999)}`;
 
 const counters = new Map<string, number>();
@@ -177,6 +183,7 @@ async function main() {
   await db.systemSetting.createMany({
     data: [
       { key: "highriseEnabled", value: false as never },
+      { key: "emailRedirectTo", value: DEMO_INBOX as never },
       { key: "highriseImport", value: { at: daysAgo(0.1).toISOString(), rows: 0, newLines: 0, changedLines: 0, receipts: 0, projectsCreated: 0, vendorsCreated: 0, materialsCreated: 0, baseline: false } as never },
     ],
   });

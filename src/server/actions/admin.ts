@@ -60,6 +60,7 @@ const General = z.object({
   companyName: z.string().min(2),
   poTerms: z.string().min(10),
   highriseEnabled: z.boolean(),
+  emailRedirectTo: z.string().trim().email("Enter a valid email, or leave it empty").or(z.literal("")),
 });
 
 export async function saveGeneralSettings(input: z.infer<typeof General>) {
@@ -68,7 +69,7 @@ export async function saveGeneralSettings(input: z.infer<typeof General>) {
     const d = General.parse(input);
     const before = await getSettings();
     for (const [k, v] of Object.entries(d)) await setSetting(k as keyof typeof d, v as never);
-    await audit(user, "SystemSetting", "general", "UPDATED", { before: { notifyNotSelected: before.notifyNotSelected, companyName: before.companyName, highriseEnabled: before.highriseEnabled }, after: d });
+    await audit(user, "SystemSetting", "general", "UPDATED", { before: { notifyNotSelected: before.notifyNotSelected, companyName: before.companyName, highriseEnabled: before.highriseEnabled, emailRedirectTo: before.emailRedirectTo }, after: d });
     revalidatePath("/", "layout");
     return undefined;
   });

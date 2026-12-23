@@ -1,5 +1,6 @@
 import { db } from "../db";
 import { storage } from "../storage";
+import { getSettings } from "../settings";
 
 export interface EmailAttachment {
   name: string;
@@ -33,6 +34,7 @@ class SmtpEmailService implements EmailService {
     });
     const info = await t.sendMail({
       from: process.env.EMAIL_FROM,
+      replyTo: process.env.EMAIL_REPLY_TO || undefined,
       to: msg.to.join(","),
       subject: msg.subject,
       html: msg.html,
@@ -51,6 +53,7 @@ class ResendEmailService implements EmailService {
       headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, "Content-Type": "application/json" },
       body: JSON.stringify({
         from: process.env.EMAIL_FROM,
+        ...(process.env.EMAIL_REPLY_TO ? { reply_to: process.env.EMAIL_REPLY_TO } : {}),
         to: msg.to,
         subject: msg.subject,
         html: msg.html,
@@ -89,13 +92,20 @@ export async function queueEmail(e: {
 }) {
   const existing = await db.emailLog.findUnique({ where: { idempotencyKey: e.idempotencyKey } });
   if (existing) return existing;
-  const to = [...new Set(e.to.map((x) => x.trim()).filter(Boolean))];
+  let to = [...new Set(e.to.map((x) => x.trim()).filter(Boolean))];
   if (!to.length) throw new Error("No recipient email address");
+  // Demo / testing redirect (System Settings → General): everything goes to one inbox.
+  let subject = e.subject;
+  const redirect = (await getSettings()).emailRedirectTo?.trim();
+  if (redirect) {
+    subject = `[for ${to.join(", ")}] ${e.subject}`;
+    to = [redirect];
+  }
   const log = await db.emailLog.create({
     data: {
       idempotencyKey: e.idempotencyKey,
       to,
-      subject: e.subject,
+      subject,
       html: e.html,
       text: e.text,
       attachments: (e.attachments ?? []) as never,

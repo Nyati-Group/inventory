@@ -1,6 +1,6 @@
 // Check email settings: sends one branded test email through EMAIL_PROVIDER (resend | smtp).
 // Usage: npm run test-email -- someone@example.com
-// Ignores DEMO_MODE on purpose — this is how you verify delivery before switching demo mode off.
+// Same provider choice as the app: EMAIL_PROVIDER, else Resend when RESEND_API_KEY is set, else SMTP.
 import { existsSync } from "node:fs";
 
 if (existsSync(".env")) process.loadEnvFile(".env");
@@ -9,7 +9,7 @@ if (!to || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) {
   console.error("Usage: npm run test-email -- someone@example.com");
   process.exit(1);
 }
-const provider = process.env.EMAIL_PROVIDER ?? "smtp";
+const provider = process.env.EMAIL_PROVIDER || (process.env.RESEND_API_KEY ? "resend" : "smtp");
 const from = process.env.EMAIL_FROM;
 if (!from) {
   console.error("Set EMAIL_FROM in .env");

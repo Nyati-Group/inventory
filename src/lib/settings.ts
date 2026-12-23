@@ -7,11 +7,14 @@ export interface SystemSettings {
   poTerms: string;
   /** Pull POs from the Highrise feed. Off = everything is entered manually in this app. */
   highriseEnabled: boolean;
+  /** Demo / testing: when set, every email goes to this address instead (the subject shows the intended recipient). */
+  emailRedirectTo: string;
 }
 
 const DEFAULTS: SystemSettings = {
   notifyNotSelected: true,
   highriseEnabled: true,
+  emailRedirectTo: "",
   companyName: "NYATI",
   defaultTerms: [
     "1. Prices must be inclusive of all charges up to the delivery address unless stated separately.",

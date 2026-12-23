@@ -20,7 +20,7 @@ type Audit = { id: string; at: string; actor: string; entity: string; entityId: 
 
 export function SystemSettingsView(p: {
   tab: string;
-  settings: { notifyNotSelected: boolean; companyName: string; poTerms: string; highriseEnabled: boolean };
+  settings: { notifyNotSelected: boolean; companyName: string; poTerms: string; highriseEnabled: boolean; emailRedirectTo: string };
   providers: Record<string, string>;
   placeholders: string[];
   templates: Template[];
@@ -119,7 +119,7 @@ function TemplateTab({ templates, placeholders }: { templates: Template[]; place
   );
 }
 
-function GeneralTab({ settings, providers }: { settings: { notifyNotSelected: boolean; companyName: string; poTerms: string; highriseEnabled: boolean }; providers: Record<string, string> }) {
+function GeneralTab({ settings, providers }: { settings: { notifyNotSelected: boolean; companyName: string; poTerms: string; highriseEnabled: boolean; emailRedirectTo: string }; providers: Record<string, string> }) {
   const { pending, act } = useAct();
   const [s, setS] = React.useState(settings);
   const [testTo, setTestTo] = React.useState("");
@@ -135,6 +135,9 @@ function GeneralTab({ settings, providers }: { settings: { notifyNotSelected: bo
               <span className="block text-xs text-muted">Off = POs, deliveries, stock and ratings are entered manually in this app; nothing is pulled from Highrise.</span>
             </span>
           </label>
+          <Field label="Send all emails to (demo / testing)" hint="While filled in, every email (to vendors and staff) goes to this inbox instead; the subject shows who it was meant for. Leave empty for normal sending.">
+            <Input type="email" placeholder="e.g. your.name@gmail.com" value={s.emailRedirectTo} onChange={(e) => setS({ ...s, emailRedirectTo: e.target.value })} />
+          </Field>
           <Field label="Company name on documents"><Input value={s.companyName} onChange={(e) => setS({ ...s, companyName: e.target.value })} /></Field>
           <Field label="Purchase order terms & conditions"><Textarea rows={6} value={s.poTerms} onChange={(e) => setS({ ...s, poTerms: e.target.value })} /></Field>
           <Button loading={pending} onClick={() => act(() => saveGeneralSettings(s), "Settings saved")}>Save</Button>
