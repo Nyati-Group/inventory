@@ -21,6 +21,14 @@ export interface VendorFields {
   warranty?: string | null;
   remarks?: string | null;
   quantity?: number | null;
+  otherCharges?: number | null;
+  /**
+   * Set for a field-wise revision: every value is exact (agreed values carried over from the previous version,
+   * open ones typed by the vendor), so there is nothing to read with AI.
+   */
+  structured?: boolean;
+  /** Field keys the vendor changed in this revision. */
+  revisedKeys?: string[];
 }
 
 export function creditDaysFrom(terms: string | null | undefined) {
@@ -54,8 +62,9 @@ export async function processQuotationVersion(versionId: string) {
   const notes: string[] = [];
   let extraction: Extraction | null = null;
   let rawText = v.rawText ?? "";
+  const vf = (v.vendorFields ?? {}) as VendorFields;
 
-  try {
+  if (!vf.structured) try {
     const doc = v.documents[0];
     let pdf: Buffer | undefined;
     let image: { data: Buffer; mime: "image/png" | "image/jpeg" } | undefined;
@@ -81,7 +90,6 @@ export async function processQuotationVersion(versionId: string) {
     notes.push(`Text extraction failed: ${(e as Error).message}`);
   }
 
-  const vf = (v.vendorFields ?? {}) as VendorFields;
   const n = normalise(extraction, vf, ctx, v.submittedAt, notes);
   const needsReview = n.confidence < 0.7 || n.unitRate === null || n.landedCost === null || n.totalMismatch;
 
@@ -162,7 +170,7 @@ interface Normalised {
 
 /** Merge LLM/heuristic extraction with vendor-typed fields, convert units, compute landed cost, flag deviations. */
 export function normalise(ex: Extraction | null, vf: VendorFields, ctx: RfqContext, submittedAt: Date, notes: string[]): Normalised {
-  let confidence = ex?.confidence ?? 0;
+  let confidence = vf.structured ? 0.95 : ex?.confidence ?? 0;
   const line = ex?.items?.[0];
   let unitRate: number | null = line?.unit_rate || null;
   let quantity: number | null = line?.quantity || null;
@@ -196,7 +204,7 @@ export function normalise(ex: Extraction | null, vf: VendorFields, ctx: RfqConte
   const gstPercent = line?.gst_percent || vf.gstPercent || null;
   const freight = ex?.freight || vf.freight || 0;
   const loading = ex?.loading_charges || vf.loading || 0;
-  const other = ex?.other_charges || 0;
+  const other = ex?.other_charges || vf.otherCharges || 0;
   const statedTotal = ex?.grand_total || vf.total || null;
 
   const landed =

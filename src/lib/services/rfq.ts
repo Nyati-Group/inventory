@@ -196,7 +196,7 @@ export async function createAndSendRfq(input: SendRfqInput, user: SessionUser) {
 type EmailKind = "invite" | "reminder" | "extension" | "negotiation" | "not_selected";
 
 /** Send an RFQ-related email to one vendor. Idempotent per (rfqVendor, kind, discriminator). */
-export async function emailRfqVendor(rfqVendorId: string, kind: EmailKind, token?: string, extra?: { message?: string; discriminator?: string; html?: string }) {
+export async function emailRfqVendor(rfqVendorId: string, kind: EmailKind, token?: string, extra?: { message?: string; discriminator?: string; html?: string; agreed?: boolean }) {
   const rv = await db.rFQVendor.findUniqueOrThrow({
     where: { id: rfqVendorId },
     include: { vendor: true, rfq: { include: { project: true, items: { include: { material: true } } } } },
@@ -229,7 +229,13 @@ export async function emailRfqVendor(rfqVendorId: string, kind: EmailKind, token
       title: "Quotation deadline extended",
       body: `${p(`Dear ${name},`)}${p(`The quotation deadline has been extended to ${fmtDateTime(rv.deadline)}.`)}${details}${button(link, "Submit Quotation")}`,
     },
-    negotiation: {
+    negotiation: extra?.agreed
+      ? {
+          subject: `RFQ ${rv.rfq.number}: your quotation terms are agreed`,
+          title: "Terms agreed",
+          body: `${p(`Dear ${name},`)}${p("Thank you. We have accepted every item of your latest quotation — no further revision is needed.")}${extra.html ?? ""}${extra.message ? p(extra.message) : ""}${p("The quotation now goes through our internal approval. We will contact you with the purchase order if it is awarded to you.")}${details}${button(link, "View quotation")}`,
+        }
+      : {
       subject: `RFQ ${rv.rfq.number}: request to revise your quotation`,
       title: "Can you improve your offer?",
       body: `${p(`Dear ${name},`)}${p(extra?.html ? "Thank you for your quotation. Our response to each item is below — please submit a revised quotation for the items we could not accept." : "Thank you for your quotation. We would like to request a revision:")}${extra?.html ?? ""}${extra?.message ? p(extra.message) : extra?.html ? "" : p("Please review your price and delivery commitment.")}${p("You can submit a revised quotation through the same secure link (valid until the date below).")}${details}${button(link, "Revise Quotation")}`,

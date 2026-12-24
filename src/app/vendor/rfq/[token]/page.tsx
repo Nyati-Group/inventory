@@ -1,10 +1,42 @@
 import { headers } from "next/headers";
 import { rfqVendorByToken, portalState, recordOpen } from "@/lib/services/vendor-portal";
-import { latestRoundForVendor } from "@/lib/services/negotiation";
+import { latestRoundForVendor, negotiationTrail, type RoundField } from "@/lib/services/negotiation";
+import { REVISABLE_KEYS } from "@/lib/services/vendor-portal";
 import { signedUrl } from "@/lib/storage";
 import { num, qty, fmtDate, fmtDateTime } from "@/lib/utils";
 import { Card, StatusBadge, Badge } from "@/components/ui/misc";
+import { FieldTrailTable } from "@/components/field-trail-table";
 import { VendorQuoteForm } from "./quote-form";
+import { RevisionForm, type RevisionRow } from "./revision-form";
+
+const numIn = (s: string | null | undefined) => s?.replace(/,/g, "").match(/\d+(?:\.\d+)?/)?.[0] ?? null;
+const dateIn = (s: string | null | undefined) => (s && !Number.isNaN(Date.parse(s)) ? new Date(s).toISOString().slice(0, 10) : null);
+
+type ActiveVersion = { unitRate: number | null; quantity: number | null; gstPercent: number | null; freight: number | null; loading: number | null; otherCharges: number | null; deliveryDate: Date | null; paymentTerms: string | null; validityDays: number | null; warranty: string | null };
+
+/** One "revise this item" row: the vendor's current value pre-filled, and NYATI's counter ready to accept. */
+function revisionRow(f: RoundField, v: ActiveVersion, unit: string): RevisionRow {
+  const base = { key: f.key, label: f.label, quoted: f.quoted, status: f.status as "REJECTED" | "COUNTER", counter: f.counter ?? null, comment: f.comment ?? null };
+  const s = (x: number | null | undefined) => (x === null || x === undefined ? "" : String(x));
+  switch (f.key) {
+    case "unitRate":
+      return { ...base, input: "number", current: s(v.unitRate), counterValue: numIn(f.counter), hint: `₹ per ${unit}, excl. GST` };
+    case "quantity":
+      return { ...base, input: "number", current: s(v.quantity), counterValue: numIn(f.counter), hint: unit };
+    case "gstPercent":
+      return { ...base, input: "number", current: s(v.gstPercent), counterValue: numIn(f.counter), hint: "%" };
+    case "freight":
+      return { ...base, input: "number", current: s((v.freight ?? 0) + (v.loading ?? 0) + (v.otherCharges ?? 0)), counterValue: numIn(f.counter), hint: "₹ total — freight, loading & other charges" };
+    case "validityDays":
+      return { ...base, input: "number", current: s(v.validityDays), counterValue: numIn(f.counter), hint: "days" };
+    case "delivery":
+      return { ...base, input: "date", current: v.deliveryDate ? v.deliveryDate.toISOString().slice(0, 10) : "", counterValue: dateIn(f.counter) };
+    case "paymentTerms":
+      return { ...base, input: "text", current: v.paymentTerms ?? "", counterValue: f.counter ?? null };
+    default:
+      return { ...base, input: "text", current: v.warranty ?? "", counterValue: f.counter ?? null };
+  }
+}
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +59,12 @@ export default async function VendorRfqPage({ params }: { params: { token: strin
   const attachments = (rv.rfq.attachments as { name: string; key: string }[]) ?? [];
   const round = await latestRoundForVendor(rv.id);
   const latestVersion = rv.quotation?.versions[0]?.versionNo ?? 0;
-  const roundPending = round && (round.versionNo ?? 0) >= latestVersion;
+  const roundPending = !!round && (round.versionNo ?? 0) >= latestVersion;
+  const trail = rv.quotation ? (await negotiationTrail(rv.rfqId)).find((t) => t.rfqVendorId === rv.id) : undefined;
+  const active = rv.quotation?.versions.find((v) => v.id === rv.quotation!.activeVersionId) ?? rv.quotation?.versions[0];
+  const revisionRows = roundPending && active ? round!.fields.filter((f) => f.status !== "ACCEPTED" && (REVISABLE_KEYS as readonly string[]).includes(f.key)).map((f) => revisionRow(f, active, item.unit)) : [];
+  const agreed = roundPending ? round!.fields.filter((f) => f.status === "ACCEPTED" && f.quoted !== "—").map((f) => ({ label: f.label, quoted: f.quoted })) : [];
+  const revise = revisionRows.length > 0;
 
   return (
     <div className="space-y-4">
@@ -70,29 +107,23 @@ export default async function VendorRfqPage({ params }: { params: { token: strin
         </Card>
       )}
 
-      {round && (
-        <Card title={roundPending ? `NYATI's response to your quotation (round ${round.roundNo})` : `Our last response (round ${round.roundNo}) — you have since revised your quotation`}>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead><tr><th className="th">Item</th><th className="th">Your quote</th><th className="th">Our response</th><th className="th">Comment</th></tr></thead>
-              <tbody>
-                {round.fields.map((f) => (
-                  <tr key={f.key}>
-                    <td className="td font-medium">{f.label}</td>
-                    <td className="td">{f.quoted}</td>
-                    <td className="td"><Badge tone={f.status === "ACCEPTED" ? "success" : f.status === "REJECTED" ? "danger" : "warning"}>{f.status === "ACCEPTED" ? "Accepted" : f.status === "REJECTED" ? "Not acceptable" : `Counter-offer: ${f.counter ?? ""}`}</Badge></td>
-                    <td className="td text-muted">{f.comment}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {round.message && <p className="mt-2 text-sm">“{round.message}”</p>}
-          {roundPending && state === "open" && <p className="mt-2 text-xs text-muted">Please submit a revised quotation below for the items we could not accept. Accepted items can stay as they are.</p>}
+      {/* Field-wise trail once there is something to trace (after the first round it would only repeat the form). */}
+      {trail && (trail.rounds > 1 || (trail.rounds === 1 && !revise)) && (
+        <Card title="Negotiation so far" bodyClassName="p-0">
+          <FieldTrailTable rows={trail.fieldTrail} viewer="vendor" />
+          {!roundPending ? (
+            <p className="border-t border-border px-4 py-2 text-xs text-muted">NYATI is reviewing your latest quotation. You&apos;ll get an email if anything else needs to change.</p>
+          ) : trail.fieldTrail.every((r) => r.state === "AGREED") ? (
+            <p className="border-t border-border px-4 py-2 text-sm font-medium text-emerald-700">All items are agreed — no further revision is needed. NYATI will contact you with the purchase order if it is awarded to you.</p>
+          ) : null}
         </Card>
       )}
 
-      {state === "open" ? (
+      {state === "open" && revise ? (
+        <RevisionForm token={params.token} roundNo={round!.roundNo} rows={revisionRows} agreed={agreed} message={round!.message}>
+          <VendorQuoteForm token={params.token} unit={item.unit} quantity={num(item.quantity)} isRevision />
+        </RevisionForm>
+      ) : state === "open" ? (
         <VendorQuoteForm token={params.token} unit={item.unit} quantity={num(item.quantity)} isRevision={!!rv.quotation?.versions.length} />
       ) : state === "declined" ? (
         <Notice title="You declined this RFQ" body={`Reason: ${rv.declineReason ?? "—"}. Thank you for letting us know.`} />

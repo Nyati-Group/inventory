@@ -9,6 +9,7 @@ import { audit } from "../audit";
 import { esc } from "../email/templates";
 import { emailRfqVendor } from "./rfq";
 import type { SessionUser } from "../auth";
+import { buildFieldTrail } from "../field-trail";
 
 export type FieldStatus = "ACCEPTED" | "REJECTED" | "COUNTER";
 export interface RoundField {
@@ -45,25 +46,41 @@ export function quotedFields(v: Version, unit: string) {
     { key: "gstPercent", label: "GST %", quoted: v.gstPercent !== null ? `${num(v.gstPercent)}%` : "—", raw: v.gstPercent },
     { key: "freight", label: "Freight / loading / other charges", quoted: inr(charges, false), raw: charges },
     { key: "delivery", label: "Delivery", quoted: v.deliveryDate ? fmtDate(v.deliveryDate) : v.deliveryDays ? `${v.deliveryDays} days` : "—", raw: v.deliveryDate?.toISOString() ?? v.deliveryDays },
-    { key: "paymentTerms", label: "Payment terms", quoted: [v.paymentTerms, v.creditDays ? `${v.creditDays} days credit` : null].filter(Boolean).join(" · ") || "—", raw: v.paymentTerms },
+    {
+      key: "paymentTerms",
+      label: "Payment terms",
+      // Don't repeat "30 days credit" when the terms already say it.
+      quoted: [v.paymentTerms, v.creditDays && !new RegExp(`\\b${v.creditDays}\\s*days?`, "i").test(v.paymentTerms ?? "") ? `${v.creditDays} days credit` : null].filter(Boolean).join(" · ") || "—",
+      raw: v.paymentTerms,
+    },
     { key: "validityDays", label: "Validity", quoted: v.validityDays ? `${v.validityDays} days` : "—", raw: v.validityDays },
     { key: "warranty", label: "Warranty / guarantee", quoted: v.warranty || "—", raw: v.warranty },
   ];
 }
 
+/** Email body: only the items the vendor has to revise in a table; agreed items in one line. */
 function fieldsTable(fields: RoundField[]) {
   const td = "padding:8px 10px;border:1px solid #E2E8F0;font-size:13px;vertical-align:top";
   const th = `${td};background:#E6EEF5;color:#112C49;text-align:left`;
-  const tone: Record<FieldStatus, [string, string]> = { ACCEPTED: ["Accepted", "#15803D"], REJECTED: ["Not acceptable", "#B91C1C"], COUNTER: ["Counter-offer", "#B45309"] };
-  return `<table cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;margin:8px 0 16px">
+  const tone: Record<FieldStatus, [string, string]> = { ACCEPTED: ["Accepted", "#15803D"], REJECTED: ["Not acceptable", "#B91C1C"], COUNTER: ["Our counter-offer", "#B45309"] };
+  const open = fields.filter((f) => f.status !== "ACCEPTED");
+  const agreed = fields.filter((f) => f.status === "ACCEPTED" && f.quoted !== "—");
+  const table = open.length
+    ? `<p style="margin:8px 0 4px;font-weight:600">Please revise ${open.length === 1 ? "this item" : `these ${open.length} items`}:</p>
+<table cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;margin:0 0 12px">
 <tr><th style="${th}">Item</th><th style="${th}">Your quote</th><th style="${th}">Our response</th><th style="${th}">Comment</th></tr>
-${fields
+${open
   .map(
     (f) =>
       `<tr><td style="${td};font-weight:600">${esc(f.label)}</td><td style="${td}">${esc(f.quoted)}</td><td style="${td};color:${tone[f.status][1]};font-weight:600">${tone[f.status][0]}${f.status === "COUNTER" && f.counter ? `: ${esc(f.counter)}` : ""}</td><td style="${td}">${esc(f.comment ?? "")}</td></tr>`,
   )
   .join("")}
-</table>`;
+</table>`
+    : "";
+  const ok = agreed.length
+    ? `<p style="margin:0 0 16px;font-size:13px;color:#15803D"><strong>Agreed — no change needed:</strong> ${agreed.map((f) => `${esc(f.label)} ${esc(f.quoted)}`).join(" · ")}</p>`
+    : "";
+  return table + ok + (open.length ? `<p style="margin:0 0 16px;font-size:13px">Open the link below — you only need to fill in the items above.</p>` : "");
 }
 
 /** Record a negotiation round and email it to the vendor (reopens the vendor's link for 48 h if the deadline passed). */
@@ -71,8 +88,10 @@ export async function sendNegotiationRound(user: SessionUser, rfqVendorId: strin
   const rv = await db.rFQVendor.findUniqueOrThrow({ where: { id: rfqVendorId }, include: { quotation: { include: { activeVersion: true } }, rfq: true } });
   const active = rv.quotation?.activeVersion;
   if (!active) throw new Error("This vendor has not submitted a quotation yet");
+  if (["AWAITING_APPROVAL", "APPROVED", "ORDERED", "CANCELLED"].includes(rv.rfq.status))
+    throw new Error("This RFQ is past negotiation — the vendor can no longer revise. Reject the approval (Re-RFQ) to negotiate again.");
+  // Accepting everything is allowed: it closes the negotiation and tells the vendor the terms are agreed.
   const changed = fields.filter((f) => f.status !== "ACCEPTED");
-  if (!changed.length && !message.trim()) throw new Error("Reject or counter at least one field, or write a message");
   for (const f of fields) {
     if (f.status === "COUNTER" && !f.counter?.trim()) throw new Error(`Enter your counter-offer for "${f.label}"`);
     if (f.status === "REJECTED" && !f.comment?.trim()) throw new Error(`Add a comment explaining why "${f.label}" is not acceptable`);
@@ -100,6 +119,7 @@ export async function sendNegotiationRound(user: SessionUser, rfqVendorId: strin
     message: message.trim() || undefined,
     html: fieldsTable(fields),
     discriminator: `round-${round.id}`,
+    agreed: !changed.length,
   });
   await db.negotiationRound.update({ where: { id: round.id }, data: { sentToVendor: !!log && log.status === "SENT" } });
   await audit(user, "RFQVendor", rv.id, "NEGOTIATION_SENT", { after: { roundNo, fields: changed.map((f) => `${f.label}: ${f.status}${f.counter ? ` ${f.counter}` : ""}`), message }, projectId: rv.rfq.projectId });
@@ -163,7 +183,9 @@ export async function negotiationTrail(rfqId: string) {
         landedChangePct: pctChange(first.landedCost, last.landedCost),
         saving: first.landedCost && last.landedCost ? first.landedCost - last.landedCost : null,
         activeFields: quotedFields(active, unit),
-        awaitingRevision: rounds.some((r) => r.rfqVendorId === rv.id && r.createdAt > last.submittedAt),
+        fieldTrail: buildFieldTrail(events),
+        // Only when we asked for a change — an "everything accepted" round needs nothing from the vendor.
+        awaitingRevision: rounds.some((r) => r.rfqVendorId === rv.id && r.createdAt > last.submittedAt && (r.fields as unknown as RoundField[]).some((f) => f.status !== "ACCEPTED")),
         events,
       };
     })

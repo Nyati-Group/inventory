@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { rateLimit } from "@/lib/rate-limit";
-import { submitQuotation, declineRfq, PortalError } from "@/lib/services/vendor-portal";
+import { submitQuotation, declineRfq, reviseQuotation, PortalError } from "@/lib/services/vendor-portal";
 import { MAX_UPLOAD_BYTES } from "@/lib/storage";
 
 const optNum = z.preprocess((v) => (v === "" || v === null || v === undefined ? null : Number(v)), z.number().min(0).nullable());
@@ -38,6 +38,12 @@ export async function POST(req: Request, { params }: { params: { token: string }
     if (fd.get("action") === "decline") {
       await declineRfq(params.token, String(fd.get("reason") ?? ""), ip);
       return NextResponse.json({ ok: true });
+    }
+    if (fd.get("action") === "revise") {
+      const values = z.record(z.string().max(300)).parse(JSON.parse(String(fd.get("values") ?? "{}")));
+      const remarks = typeof fd.get("remarks") === "string" ? String(fd.get("remarks")) : null;
+      const r = await reviseQuotation(params.token, values, remarks, ip, req.headers.get("user-agent"));
+      return NextResponse.json({ ok: true, ...r });
     }
     const method = z.enum(["TEXT", "PDF", "DOCX", "IMAGE", "XLSX"]).parse(fd.get("method"));
     const fields = Fields.parse(Object.fromEntries([...fd.entries()].filter(([, v]) => typeof v === "string")));

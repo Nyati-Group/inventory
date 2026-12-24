@@ -77,7 +77,8 @@ export type ApprovalView = {
 };
 
 const OPEN = ["SENT", "PARTIALLY_RESPONDED", "CLOSED"];
-const CLOSED_FOR_NEGOTIATION = ["ORDERED", "CANCELLED", "APPROVED"];
+/** The vendor's link no longer accepts quotations in these states, so a negotiation round couldn't be answered. */
+const CLOSED_FOR_NEGOTIATION = ["AWAITING_APPROVAL", "APPROVED", "ORDERED", "CANCELLED"];
 /** Old tab names (bookmarks, email links) → current tabs. */
 const TAB_ALIAS: Record<string, string> = { negotiation: "quotations" };
 

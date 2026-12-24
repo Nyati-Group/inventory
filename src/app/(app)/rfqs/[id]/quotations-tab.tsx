@@ -11,6 +11,8 @@ import { Input } from "@/components/ui/form";
 import { sendNegotiation, reparseQuotation } from "@/server/actions/rfq";
 import { cn, fmtDate, fmtDateTime, inr } from "@/lib/utils";
 import type { RfqLite, VendorRow } from "./rfq-detail";
+import { FieldTrailTable, TrailSteps } from "@/components/field-trail-table";
+import type { FieldTrailRow } from "@/lib/field-trail";
 
 export type FieldStatus = "ACCEPTED" | "REJECTED" | "COUNTER";
 export type RoundField = { key: string; label: string; quoted: string; status: FieldStatus; counter?: string | null; comment?: string | null };
@@ -31,6 +33,7 @@ export type Trail = {
   saving: number | null;
   activeFields: { key: string; label: string; quoted: string }[];
   awaitingRevision: boolean;
+  fieldTrail: FieldTrailRow[];
   events: (Offer | Round)[];
 };
 
@@ -40,7 +43,6 @@ const CHOICES: { status: FieldStatus; label: string; icon: typeof Check; on: str
   { status: "COUNTER", label: "Counter", icon: ArrowLeftRight, on: "border-amber-500 bg-amber-50 text-amber-800" },
 ];
 const RESPONSE_TEXT: Record<FieldStatus, string> = { ACCEPTED: "Accepted", REJECTED: "Not OK", COUNTER: "Countered" };
-const RESPONSE_TONE: Record<FieldStatus, "success" | "danger" | "warning"> = { ACCEPTED: "success", REJECTED: "danger", COUNTER: "warning" };
 
 /**
  * One card per vendor quotation: what they quoted, field by field, with Accept / Not OK / Counter and a
@@ -72,8 +74,12 @@ function QuoteCard({ rfq, v, trail, canManage, canNegotiate }: { rfq: RfqLite; v
   const fields = trail?.activeFields ?? [];
   const rounds = (trail?.events.filter((e) => e.type === "round") ?? []) as Round[];
   const lastRound = rounds[rounds.length - 1];
-  const lastFor = (key: string) => lastRound?.fields.find((f) => f.key === key);
   const editable = canNegotiate && !!fields.length;
+  const ft = new Map((trail?.fieldTrail ?? []).map((r) => [r.key, r]));
+  // Items already agreed (accepted, and the vendor hasn't changed them since) fold into one line — reopen on click.
+  const [reopened, setReopened] = React.useState<Set<string>>(new Set());
+  const isAgreed = (key: string) => ft.get(key)?.state === "AGREED" && !reopened.has(key);
+  const agreedFields = fields.filter((f) => isAgreed(f.key));
 
   const fresh = React.useCallback(() => fields.map((f) => ({ ...f, status: "ACCEPTED" as FieldStatus, counter: "", comment: "" })), [fields]);
   const [rows, setRows] = React.useState<RoundField[]>(fresh);
@@ -82,6 +88,7 @@ function QuoteCard({ rfq, v, trail, canManage, canNegotiate }: { rfq: RfqLite; v
   React.useEffect(() => {
     setRows(fresh());
     setMessage("");
+    setReopened(new Set());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetKey]);
   const set = (i: number, patch: Partial<RoundField>) => setRows((r) => r.map((x, j) => (j === i ? { ...x, ...patch } : x)));
@@ -151,33 +158,51 @@ function QuoteCard({ rfq, v, trail, canManage, canNegotiate }: { rfq: RfqLite; v
         </ul>
       )}
 
-      {/* Field-by-field table with response + comment */}
-      {fields.length > 0 ? (
-        <div className="overflow-x-auto border-t border-border">
-          <table className="w-full text-sm">
-            <thead>
-              <tr>
-                <th className="th w-48">Field</th>
-                <th className="th">Vendor quoted</th>
-                <th className={cn("th", editable ? "w-[280px]" : "w-40")}>{editable ? "Your response" : "Last response"}</th>
-                {editable && <th className="th">Comment to vendor</th>}
-              </tr>
-            </thead>
-            <tbody>
-              {fields.map((f, i) => {
-                const row = rows[i];
-                const prev = lastFor(f.key);
-                return (
-                  <tr key={f.key} className={cn(row?.status === "REJECTED" && editable && "bg-red-50/40", row?.status === "COUNTER" && editable && "bg-amber-50/40")}>
-                    <td className="td font-medium">{f.label}</td>
-                    <td className="td">
-                      <span className={cn(f.quoted === "—" && "text-muted")}>{f.quoted}</span>
-                      {prev && editable && prev.status !== "ACCEPTED" && (
-                        <div className="mt-0.5 text-xs text-muted">Last time: {RESPONSE_TEXT[prev.status]}{prev.counter ? ` ${prev.counter}` : ""}{prev.comment ? ` — “${prev.comment}”` : ""}</div>
-                      )}
-                    </td>
-                    {editable && row ? (
-                      <>
+      {/* Field-by-field: how each item moved, plus Accept / Not OK / Counter and a comment for the open ones */}
+      {fields.length === 0 ? (
+        <p className="border-t border-border px-4 py-3 text-sm text-muted">{a ? "Reading the quotation…" : "Processing…"}</p>
+      ) : !editable ? (
+        <div className="border-t border-border">
+          {trail && trail.rounds > 0 ? (
+            <FieldTrailTable rows={trail.fieldTrail} viewer="buyer" />
+          ) : (
+            <table className="w-full text-sm">
+              <tbody>
+                {fields.map((f) => (
+                  <tr key={f.key}>
+                    <td className="td w-48 font-medium">{f.label}</td>
+                    <td className={cn("td", f.quoted === "—" && "text-muted")}>{f.quoted}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      ) : (
+        <>
+          {agreedFields.length < fields.length ? (
+            <div className="overflow-x-auto border-t border-border">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr>
+                    <th className="th w-44">Field</th>
+                    <th className="th">{trail && trail.rounds > 0 ? "Vendor quoted · how it moved" : "Vendor quoted"}</th>
+                    <th className="th w-[280px]">Your response</th>
+                    <th className="th">Comment to vendor</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {fields.map((f, i) => {
+                    const row = rows[i];
+                    if (!row || isAgreed(f.key)) return null;
+                    const steps = ft.get(f.key)?.steps ?? [];
+                    return (
+                      <tr key={f.key} className={cn("align-top", row.status === "REJECTED" && "bg-red-50/40", row.status === "COUNTER" && "bg-amber-50/40")}>
+                        <td className="td font-medium">
+                          {f.label}
+                          {ft.get(f.key)?.state === "NEW" && steps.some((s) => s.kind === "response") && <div className="text-[11px] font-normal text-brand-600">Revised by vendor</div>}
+                        </td>
+                        <td className="td">{steps.length > 1 ? <TrailSteps steps={steps} viewer="buyer" /> : <span className={cn(f.quoted === "—" && "text-muted")}>{f.quoted}</span>}</td>
                         <td className="td">
                           <div className="inline-flex gap-1" role="radiogroup" aria-label={`Response for ${f.label}`}>
                             {CHOICES.map((c) => (
@@ -203,34 +228,42 @@ function QuoteCard({ rfq, v, trail, canManage, canNegotiate }: { rfq: RfqLite; v
                         <td className="td">
                           <Input value={row.comment ?? ""} onChange={(e) => set(i, { comment: e.target.value })} placeholder={row.status === "REJECTED" ? "Required — why is this not OK?" : "Optional comment"} aria-label={`Comment for ${f.label}`} />
                         </td>
-                      </>
-                    ) : (
-                      <td className="td">
-                        {prev ? (
-                          <div>
-                            <Badge tone={RESPONSE_TONE[prev.status]}>{RESPONSE_TEXT[prev.status]}{prev.counter ? `: ${prev.counter}` : ""}</Badge>
-                            {prev.comment && <div className="mt-0.5 text-xs text-muted">“{prev.comment}”</div>}
-                          </div>
-                        ) : (
-                          <span className="text-xs text-muted">—</span>
-                        )}
-                      </td>
-                    )}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      ) : (
-        <p className="border-t border-border px-4 py-3 text-sm text-muted">{a ? "Reading the quotation…" : "Processing…"}</p>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="flex items-center gap-1.5 border-t border-border px-4 py-3 text-sm font-medium text-emerald-700"><Check className="h-4 w-4" /> Everything is agreed with this vendor.</p>
+          )}
+          {agreedFields.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-border px-4 py-2 text-xs">
+              <span className="inline-flex items-center gap-1 font-medium text-emerald-700"><Check className="h-3.5 w-3.5" /> Agreed:</span>
+              {agreedFields.map((f) => (
+                <button
+                  key={f.key}
+                  type="button"
+                  title={`Agreed in round ${ft.get(f.key)?.agreedInRound ?? "?"} — click to reopen`}
+                  onClick={() => setReopened((s) => new Set(s).add(f.key))}
+                  className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-emerald-800 ring-1 ring-inset ring-emerald-200 hover:ring-emerald-500"
+                >
+                  {f.label}: {f.quoted}
+                </button>
+              ))}
+              <span className="text-muted">· click one to reopen it</span>
+            </div>
+          )}
+        </>
       )}
 
-      {editable && (
+      {editable && agreedFields.length < fields.length && (
         <div className="flex flex-wrap items-center gap-2 border-t border-border px-4 py-3">
           <Input className="min-w-[240px] flex-1" value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Overall message to the vendor (optional), e.g. we can award the full quantity if you match our counter" aria-label="Message to the vendor" />
           <span className="text-xs text-muted">{counts.ACCEPTED} accepted · {counts.REJECTED} not OK · {counts.COUNTER} countered</span>
-          <Button loading={pending} onClick={send}><Send className="h-4 w-4" /> Send response to vendor</Button>
+          <Button loading={pending} onClick={send}>
+            {counts.REJECTED + counts.COUNTER === 0 ? <><Check className="h-4 w-4" /> Accept all &amp; confirm to vendor</> : <><Send className="h-4 w-4" /> Send response to vendor</>}
+          </Button>
         </div>
       )}
 
