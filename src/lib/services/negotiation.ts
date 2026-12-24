@@ -22,6 +22,7 @@ export interface RoundField {
 
 type Version = {
   unitRate: number | null;
+  quantity: number | null;
   gstPercent: number | null;
   freight: number;
   loading: number;
@@ -40,6 +41,7 @@ export function quotedFields(v: Version, unit: string) {
   const charges = num(v.freight) + num(v.loading) + num(v.otherCharges);
   return [
     { key: "unitRate", label: `Rate (₹/${unit})`, quoted: v.unitRate !== null ? inr(num(v.unitRate)) : "—", raw: v.unitRate },
+    { key: "quantity", label: "Quantity", quoted: v.quantity !== null ? `${num(v.quantity)} ${unit}` : "—", raw: v.quantity },
     { key: "gstPercent", label: "GST %", quoted: v.gstPercent !== null ? `${num(v.gstPercent)}%` : "—", raw: v.gstPercent },
     { key: "freight", label: "Freight / loading / other charges", quoted: inr(charges, false), raw: charges },
     { key: "delivery", label: "Delivery", quoted: v.deliveryDate ? fmtDate(v.deliveryDate) : v.deliveryDays ? `${v.deliveryDays} days` : "—", raw: v.deliveryDate?.toISOString() ?? v.deliveryDays },

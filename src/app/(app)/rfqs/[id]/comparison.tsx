@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Award, ArrowLeftRight, RefreshCw, Send, Sparkles, SplitSquareHorizontal, Info } from "lucide-react";
+import { Award, ArrowLeftRight, RefreshCw, Send, Sparkles, SplitSquareHorizontal, Info, ChevronDown } from "lucide-react";
 import { WrappedTick } from "@/components/chart-ticks";
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Cell, RadarChart, Radar, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Legend, ReferenceLine } from "recharts";
 import { scoreQuotes, type QuoteInput, type ScoringContext, type Weights, type ScoredQuote } from "@/lib/engine/scoring";
@@ -42,6 +42,7 @@ export function Comparison(p: ComparisonProps) {
   const [w, setW] = React.useState<Weights>(p.weights);
   const [vendorsAsColumns, setVendorsAsColumns] = React.useState(true);
   const [approvalOpen, setApprovalOpen] = React.useState(false);
+  const [showMore, setShowMore] = React.useState(false);
   const [pending, start] = React.useTransition();
   const result = React.useMemo(() => scoreQuotes(p.quotes, p.ctx, w), [p.quotes, p.ctx, w]);
   const changed = WEIGHT_LABELS.some(([k]) => w[k] !== p.weights[k]);
@@ -67,11 +68,9 @@ export function Comparison(p: ComparisonProps) {
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <Badge tone="brand">{responded} of {invited} vendors responded</Badge>
         {needsReview.length > 0 && <Badge tone="warning">{needsReview.length} quotation(s) need review — <Link href={`/rfqs/${p.rfq.id}/review/${needsReview[0].quotation!.active!.id}`} className="underline">review</Link></Badge>}
-        <span className="text-xs text-muted">Recomputed automatically on every new or revised quotation.</span>
-        <Button size="sm" variant="ghost" className="ml-auto" loading={pending} onClick={() => start(async () => { await recomputeNow(p.rfq.id); router.refresh(); })}><RefreshCw className="h-4 w-4" /> Recompute</Button>
+        <Button size="sm" variant="ghost" className="ml-auto" loading={pending} title="Updates automatically on every new or revised quotation" onClick={() => start(async () => { await recomputeNow(p.rfq.id); router.refresh(); })}><RefreshCw className="h-4 w-4" /> Recompute</Button>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
         <Card className={cn(rec && "border-brand-600")} title={<div className="flex items-center gap-2"><Award className="h-5 w-5 text-brand-600" /><span className="font-semibold">{rec ? `Recommended vendor: ${rec.vendorName}` : "No eligible vendor"}</span></div>} actions={rec && <Badge tone="success">Score {rec.totalScore}/100</Badge>}>
           <p className="text-sm leading-relaxed">{result.explanation}</p>
           {result.whyNotCheapest && (
@@ -91,7 +90,18 @@ export function Comparison(p: ComparisonProps) {
             </div>
           )}
         </Card>
-        <Card title="What-if weights" actions={<span className={cn("text-xs", sum === 100 ? "text-muted" : "text-warning")}>Σ {sum}{sum !== 100 ? " (normalised)" : ""}</span>}>
+
+      <Card title="Side-by-side comparison" bodyClassName="p-0" actions={<Button size="sm" variant="ghost" onClick={() => setVendorsAsColumns((x) => !x)}><ArrowLeftRight className="h-4 w-4" /> {vendorsAsColumns ? "Vendors as rows" : "Vendors as columns"}</Button>}>
+        <CompareTable scored={result.scored} vendorsAsColumns={vendorsAsColumns} p={p} vrow={vrow} />
+      </Card>
+
+      <button type="button" onClick={() => setShowMore((x) => !x)} className="flex w-full items-center justify-center gap-1 rounded-lg border border-dashed border-border py-2 text-sm font-medium text-brand-600 hover:bg-brand-100/40">
+        <ChevronDown className={cn("h-4 w-4 transition-transform", showMore && "rotate-180")} /> {showMore ? "Hide charts & scoring weights" : "Show charts & scoring weights"}
+      </button>
+
+      {showMore && (
+      <div className="space-y-4">
+        <Card title="Scoring weights (what-if)" className="max-w-xl" actions={<span className={cn("text-xs", sum === 100 ? "text-muted" : "text-warning")}>Σ {sum}{sum !== 100 ? " (normalised)" : ""}</span>}>
           <div className="space-y-2">
             {WEIGHT_LABELS.map(([k, label]) => (
               <div key={k}>
@@ -109,13 +119,8 @@ export function Comparison(p: ComparisonProps) {
             )}
           </div>
         </Card>
-      </div>
 
-      <Card title="Comparison" bodyClassName="p-0" actions={<Button size="sm" variant="secondary" onClick={() => setVendorsAsColumns((x) => !x)}><ArrowLeftRight className="h-4 w-4" /> {vendorsAsColumns ? "Vendors as rows" : "Vendors as columns"}</Button>}>
-        <CompareTable scored={result.scored} vendorsAsColumns={vendorsAsColumns} p={p} vrow={vrow} />
-      </Card>
-
-      <div className="grid gap-4 xl:grid-cols-3">
+      <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
         <Card title="Landed cost by vendor">
           <div className="h-64">
             <ResponsiveContainer>
@@ -166,6 +171,8 @@ export function Comparison(p: ComparisonProps) {
           {!p.marketAvg && <p className="flex items-center gap-1 text-xs text-muted"><Info className="h-3 w-3" /> Open “Rate graph → Market rates” on the material to fetch a market benchmark.</p>}
         </Card>
       </div>
+      </div>
+      )}
 
       <SendForApprovalDialog open={approvalOpen} onOpenChange={setApprovalOpen} p={p} scored={result.scored} recommendedId={rec?.vendorId ?? null} split={result.split} />
     </div>

@@ -134,7 +134,7 @@ export default async function RfqPage({ params, searchParams }: { params: { id: 
         <Stepper current={rfqStage(rfq.status, responded)} />
       </Card>
       <RfqDetail
-        tab={searchParams.tab ?? (rfq.status === "AWAITING_APPROVAL" ? "approval" : responded ? "comparison" : "vendors")}
+        tab={searchParams.tab ?? (rfq.status === "AWAITING_APPROVAL" ? "approval" : !responded ? "vendors" : ["SENT", "PARTIALLY_RESPONDED"].includes(rfq.status) ? "quotations" : "comparison")}
         rfq={{
           id: rfq.id,
           number: rfq.number,

@@ -4,16 +4,16 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Copy, ExternalLink, MailPlus, Clock, MessageSquare, MessageCircle, RotateCw, FileText, XCircle, ClipboardEdit, CheckCircle2, KeyRound } from "lucide-react";
+import { Copy, ExternalLink, MailPlus, Clock, MessageSquare, MessageCircle, XCircle, ClipboardEdit, CheckCircle2, KeyRound } from "lucide-react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Card, Badge, StatusBadge, EmptyState } from "@/components/ui/misc";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, ConfirmDialog } from "@/components/ui/dialog";
 import { Field, Input, Textarea, Select } from "@/components/ui/form";
-import { resendRfqEmail, regenerateVendorLink, extendDeadline, sendNegotiation, cancelRfq, reparseQuotation, enterQuotationForVendor, decideApproval } from "@/server/actions/rfq";
-import { cn, fmtDateTime, inr, qty } from "@/lib/utils";
+import { resendRfqEmail, regenerateVendorLink, extendDeadline, cancelRfq, enterQuotationForVendor, decideApproval } from "@/server/actions/rfq";
+import { fmtDateTime, inr } from "@/lib/utils";
 import { Comparison, type ComparisonProps } from "./comparison";
-import { NegotiationTab, NegotiateDialog, type Trail } from "./negotiation-tab";
+import { QuotationsTab, type Trail } from "./quotations-tab";
 
 export type VendorRow = {
   id: string;
@@ -77,6 +77,9 @@ export type ApprovalView = {
 };
 
 const OPEN = ["SENT", "PARTIALLY_RESPONDED", "CLOSED"];
+const CLOSED_FOR_NEGOTIATION = ["ORDERED", "CANCELLED", "APPROVED"];
+/** Old tab names (bookmarks, email links) → current tabs. */
+const TAB_ALIAS: Record<string, string> = { negotiation: "quotations" };
 
 export function RfqDetail(p: {
   tab: string;
@@ -89,26 +92,29 @@ export function RfqDetail(p: {
   audit: { id: string; at: string; actor: string; action: string; entity: string }[];
   trails: Trail[];
 }) {
-  const responded = p.vendors.filter((v) => v.status === "RESPONDED").length;
+  const [tab, setTab] = React.useState(TAB_ALIAS[p.tab] ?? p.tab);
+  const responded = p.vendors.filter((v) => v.quotation).length;
   const review = p.vendors.filter((v) => v.quotation?.active?.parseStatus === "NEEDS_REVIEW").length;
+  const pendingApproval = p.approvals.some((a) => a.status === "PENDING");
+  const canNegotiate = p.canManage && !CLOSED_FOR_NEGOTIATION.includes(p.rfq.status);
   return (
-    <Tabs defaultValue={p.tab}>
+    <Tabs value={tab} onValueChange={setTab}>
       <TabsList>
-        <TabsTrigger value="vendors">Vendors & delivery ({p.vendors.length})</TabsTrigger>
-        <TabsTrigger value="quotations">Quotations ({responded}){review ? ` · ${review} to review` : ""}</TabsTrigger>
-        <TabsTrigger value="negotiation">Negotiation{p.trails.some((t) => t.rounds) ? ` (${p.trails.reduce((s, t) => s + t.rounds, 0)})` : ""}</TabsTrigger>
-        <TabsTrigger value="comparison">Comparison</TabsTrigger>
-        <TabsTrigger value="approval">Approval{p.approvals.some((a) => a.status === "PENDING") ? " •" : ""}</TabsTrigger>
+        <TabsTrigger value="vendors">1. Vendors ({p.vendors.length})</TabsTrigger>
+        <TabsTrigger value="quotations">
+          2. Quotations ({responded}){review ? <span className="ml-1 rounded-full bg-amber-100 px-1.5 text-xs text-amber-800">{review} to check</span> : null}
+        </TabsTrigger>
+        <TabsTrigger value="comparison">3. Compare</TabsTrigger>
+        <TabsTrigger value="approval">
+          4. Approval{pendingApproval ? <span className="ml-1 inline-block h-2 w-2 rounded-full bg-warning align-middle" aria-label="pending" /> : null}
+        </TabsTrigger>
         <TabsTrigger value="activity">Activity</TabsTrigger>
       </TabsList>
       <TabsContent value="vendors">
-        <VendorsTab {...p} trails={p.trails} />
+        <VendorsTab rfq={p.rfq} vendors={p.vendors} canManage={p.canManage} canNegotiate={canNegotiate} onRespond={() => setTab("quotations")} />
       </TabsContent>
       <TabsContent value="quotations">
-        <QuotationsTab {...p} />
-      </TabsContent>
-      <TabsContent value="negotiation">
-        <NegotiationTab trails={p.trails} unit={p.rfq.unit} canNegotiate={p.canManage && !["ORDERED", "CANCELLED", "APPROVED"].includes(p.rfq.status)} />
+        <QuotationsTab rfq={p.rfq} vendors={p.vendors} trails={p.trails} canManage={p.canManage} canNegotiate={canNegotiate} />
       </TabsContent>
       <TabsContent value="comparison">
         <Comparison {...p.comparison} rfq={p.rfq} vendors={p.vendors} canManage={p.canManage} />
@@ -149,19 +155,35 @@ function useAct() {
   return { pending, act };
 }
 
-function VendorsTab({ rfq, vendors, canManage, trails }: { rfq: RfqLite; vendors: VendorRow[]; canManage: boolean; trails: Trail[] }) {
+/** The latest thing that happened with this vendor, in plain words. */
+function progress(v: VendorRow) {
+  if (v.status === "DECLINED") return v.declineReason ? `Declined: ${v.declineReason}` : "Declined";
+  if (v.respondedAt) return `Quote received ${fmtDateTime(v.respondedAt)}`;
+  if (v.openedAt) return `Opened the link ${fmtDateTime(v.openedAt)}`;
+  if (v.sentAt) return `Email sent ${fmtDateTime(v.sentAt)}`;
+  return "Not sent yet";
+}
+
+const linkBtn = "inline-flex items-center gap-1 text-muted hover:text-brand-600";
+
+function VendorsTab({ rfq, vendors, canManage, canNegotiate, onRespond }: { rfq: RfqLite; vendors: VendorRow[]; canManage: boolean; canNegotiate: boolean; onRespond: () => void }) {
   const { pending, act } = useAct();
   const [regen, setRegen] = React.useState<VendorRow | null>(null);
   const [regenResend, setRegenResend] = React.useState(true);
   const [extend, setExtend] = React.useState(false);
-  const [negotiate, setNegotiate] = React.useState<Trail | null>(null);
   const [enter, setEnter] = React.useState<VendorRow | null>(null);
   const [cancel, setCancel] = React.useState(false);
   const [reason, setReason] = React.useState("");
   const open = OPEN.includes(rfq.status);
+  const quoted = vendors.filter((v) => v.quotation).length;
   return (
     <Card
-      title={`Per-vendor status — ${vendors.filter((v) => v.status === "RESPONDED").length} of ${vendors.length} responded`}
+      title={
+        <div>
+          <div className="font-semibold text-brand-800">{quoted} of {vendors.length} vendors have sent a quote</div>
+          <div className="text-xs font-normal text-muted">Quotes due by {fmtDateTime(rfq.deadline)}</div>
+        </div>
+      }
       actions={
         canManage &&
         open && (
@@ -178,52 +200,46 @@ function VendorsTab({ rfq, vendors, canManage, trails }: { rfq: RfqLite; vendors
           <thead>
             <tr>
               <th className="th">Vendor</th>
-              <th className="th">Status</th>
-              <th className="th">Sent</th>
-              <th className="th">Opened</th>
-              <th className="th">Responded</th>
-              <th className="th">Reminders</th>
-              <th className="th">Deadline</th>
-              <th className="th" />
+              <th className="th">Progress</th>
+              <th className="th text-right">Actions</th>
             </tr>
           </thead>
           <tbody>
             {vendors.map((v) => (
-              <tr key={v.id}>
+              <tr key={v.id} className="align-top">
                 <td className="td">
-                  <Link href={`/vendors/${v.vendorId}`} className="link">{v.name}</Link>
-                  <div className="text-xs text-muted">{v.email}{v.distanceKm !== null ? ` · ${Math.round(v.distanceKm)} km` : ""}</div>
+                  <Link href={`/vendors/${v.vendorId}`} className="font-medium text-brand-800 hover:underline">{v.name}</Link>
+                  <div className="text-xs text-muted">{v.email || "no email"}{v.distanceKm !== null ? ` · ${Math.round(v.distanceKm)} km away` : ""}</div>
                   {v.portalLink && (
-                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                      <a href={v.portalLink} target="_blank" rel="noreferrer" className="link inline-flex items-center gap-1">Open vendor portal <ExternalLink className="h-3 w-3" /></a>
-                      <button onClick={() => { navigator.clipboard.writeText(v.portalLink!); toast.success("Vendor link copied"); }} className="inline-flex items-center gap-1 text-muted hover:text-brand-600"><Copy className="h-3 w-3" /> Copy link</button>
-                      {v.whatsappUrl && <a href={v.whatsappUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-muted hover:text-brand-600"><MessageCircle className="h-3 w-3" /> WhatsApp</a>}
-                      {canManage && v.status !== "DECLINED" && <button onClick={() => setRegen(v)} className="inline-flex items-center gap-1 text-muted hover:text-brand-600"><KeyRound className="h-3 w-3" /> New link</button>}
-                      <span className="text-muted">valid till {fmtDateTime(v.linkExpiresAt)}</span>
+                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs" title={`Link valid till ${fmtDateTime(v.linkExpiresAt)}`}>
+                      <span className="text-muted">Vendor link:</span>
+                      <a href={v.portalLink} target="_blank" rel="noreferrer" className={linkBtn}><ExternalLink className="h-3 w-3" /> Open</a>
+                      <button onClick={() => { navigator.clipboard.writeText(v.portalLink!); toast.success("Vendor link copied"); }} className={linkBtn}><Copy className="h-3 w-3" /> Copy</button>
+                      {v.whatsappUrl && <a href={v.whatsappUrl} target="_blank" rel="noreferrer" className={linkBtn}><MessageCircle className="h-3 w-3" /> WhatsApp</a>}
+                      {canManage && v.status !== "DECLINED" && <button onClick={() => setRegen(v)} className={linkBtn}><KeyRound className="h-3 w-3" /> New link</button>}
                     </div>
                   )}
                 </td>
                 <td className="td">
                   <StatusBadge status={v.status} />
-                  {v.declineReason && <div className="text-xs text-muted">{v.declineReason}</div>}
+                  <div className="mt-0.5 text-xs text-muted">
+                    {progress(v)}
+                    {v.reminders > 0 && !v.respondedAt && ` · ${v.reminders} reminder${v.reminders > 1 ? "s" : ""} sent`}
+                    {v.deadline !== rfq.deadline && ` · due ${fmtDateTime(v.deadline)}`}
+                  </div>
                   {v.lastEmail?.status === "FAILED" && <div className="text-xs text-danger">Email failed: {v.lastEmail.error}</div>}
                 </td>
-                <td className="td text-xs">{fmtDateTime(v.sentAt)}</td>
-                <td className="td text-xs">{fmtDateTime(v.openedAt)}</td>
-                <td className="td text-xs">{fmtDateTime(v.respondedAt)}</td>
-                <td className="td text-center">{v.reminders}</td>
-                <td className="td text-xs">{fmtDateTime(v.deadline)}</td>
                 <td className="td">
                   {canManage && (
                     <div className="flex flex-wrap justify-end gap-1">
-                      {["QUEUED", "FAILED", "SENT", "OPENED", "NO_RESPONSE"].includes(v.status) && (
-                        <Button size="sm" variant="ghost" loading={pending} onClick={() => act(() => resendRfqEmail(v.id), `Email re-sent to ${v.name}`)}><MailPlus className="h-4 w-4" /> Resend</Button>
+                      {v.quotation && canNegotiate && v.status === "RESPONDED" && (
+                        <Button size="sm" variant="secondary" onClick={onRespond}><MessageSquare className="h-4 w-4" /> Respond to quote</Button>
                       )}
-                      {v.status === "RESPONDED" && !["ORDERED", "CANCELLED", "APPROVED"].includes(rfq.status) && trails.some((t) => t.rfqVendorId === v.id) && (
-                        <Button size="sm" variant="ghost" onClick={() => setNegotiate(trails.find((t) => t.rfqVendorId === v.id) ?? null)}><MessageSquare className="h-4 w-4" /> Negotiate</Button>
+                      {["QUEUED", "FAILED", "SENT", "OPENED", "NO_RESPONSE"].includes(v.status) && (
+                        <Button size="sm" variant="ghost" loading={pending} onClick={() => act(() => resendRfqEmail(v.id), `Email re-sent to ${v.name}`)}><MailPlus className="h-4 w-4" /> Resend email</Button>
                       )}
                       {open && v.status !== "DECLINED" && (
-                        <Button size="sm" variant="ghost" onClick={() => setEnter(v)} title="Record a quotation received by email/phone"><ClipboardEdit className="h-4 w-4" /> Enter quote</Button>
+                        <Button size="sm" variant="ghost" onClick={() => setEnter(v)} title="Record a quotation received by email or phone"><ClipboardEdit className="h-4 w-4" /> Enter quote</Button>
                       )}
                     </div>
                   )}
@@ -259,10 +275,9 @@ function VendorsTab({ rfq, vendors, canManage, trails }: { rfq: RfqLite; vendors
           </form>
         </DialogContent>
       </Dialog>
-      <NegotiateDialog trail={negotiate} onClose={() => setNegotiate(null)} />
       <Dialog open={!!enter} onOpenChange={(o) => !o && setEnter(null)}>
-        <DialogContent title={`Enter quotation for ${enter?.name}`} description="Paste the quotation received by email or phone. It is parsed and compared like a portal submission (marked as buyer-entered).">
-          <form action={(fd) => { fd.set("rfqVendorId", enter!.id); act(() => enterQuotationForVendor(fd), "Quotation recorded and parsed", () => setEnter(null)); }} className="space-y-3">
+        <DialogContent title={`Enter quotation for ${enter?.name}`} description="Paste the quotation received by email or phone. It is read and compared like a portal submission (marked as entered by buyer).">
+          <form action={(fd) => { fd.set("rfqVendorId", enter!.id); act(() => enterQuotationForVendor(fd), "Quotation recorded and read", () => setEnter(null)); }} className="space-y-3">
             <Textarea name="text" rows={8} placeholder={"Rate: Rs. 372 per bag\nGST @ 28%\nFreight: Rs. 8,000\nDelivery within 3 days\nPayment: 30 days credit\nValidity: 15 days"} required />
             <div className="flex justify-end"><Button type="submit" loading={pending}>Save quotation</Button></div>
           </form>
@@ -275,101 +290,12 @@ function VendorsTab({ rfq, vendors, canManage, trails }: { rfq: RfqLite; vendors
   );
 }
 
-function QuotationsTab({ rfq, vendors, canManage }: { rfq: RfqLite; vendors: VendorRow[]; canManage: boolean }) {
-  const { pending, act } = useAct();
-  const withQuotes = vendors.filter((v) => v.quotation);
-  if (!withQuotes.length) return <Card><EmptyState title="No quotations yet" description="Quotations appear here as vendors submit through their secure links." /></Card>;
-  return (
-    <div className="grid gap-4 xl:grid-cols-2">
-      {withQuotes.map((v) => {
-        const a = v.quotation!.active;
-        return (
-          <Card
-            key={v.id}
-            title={
-              <div>
-                <div className="font-semibold text-brand-800">{v.name}</div>
-                <div className="text-xs text-muted">Ref {v.quotation!.referenceNo} · v{a?.versionNo} · {a?.method.toLowerCase()}</div>
-              </div>
-            }
-            actions={
-              a && (
-                <>
-                  <StatusBadge status={a.parseStatus} />
-                  {a.confidence !== null && <Badge tone={a.confidence >= 0.7 ? "success" : "warning"}>conf. {(a.confidence * 100).toFixed(0)}%</Badge>}
-                  {canManage && (
-                    <Button size="sm" variant={a.parseStatus === "NEEDS_REVIEW" ? "primary" : "secondary"} asChild>
-                      <Link href={`/rfqs/${rfq.id}/review/${a.id}`}>{a.parseStatus === "NEEDS_REVIEW" ? "Review now" : "Review / edit"}</Link>
-                    </Button>
-                  )}
-                </>
-              )
-            }
-          >
-            {a ? (
-              <>
-                <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm sm:grid-cols-3">
-                  <Item k="Unit rate" v={a.unitRate !== null ? `${inr(a.unitRate)}/${rfq.unit}` : "—"} />
-                  <Item k="Quantity" v={qty(a.quantity, rfq.unit)} warn={a.quantity !== null && a.quantity < rfq.quantity} />
-                  <Item k="GST" v={a.gstPercent !== null ? `${a.gstPercent}%` : "—"} />
-                  <Item k="Freight & charges" v={inr(a.freight, false)} />
-                  <Item k="Landed cost" v={inr(a.landedCost, false)} strong />
-                  <Item k="Vendor's total" v={inr(a.statedTotal, false)} warn={a.totalMismatch} />
-                  <Item k="Delivery" v={a.deliveryDate ? fmtDateTime(a.deliveryDate).slice(0, 12) : "—"} />
-                  <Item k="Payment" v={a.paymentTerms ?? "—"} />
-                  <Item k="Validity" v={a.validityDays ? `${a.validityDays} days` : "—"} />
-                </dl>
-                {a.totalMismatch && <p className="mt-2 text-xs text-danger">Vendor's stated total does not match the recomputed landed cost.</p>}
-                {a.deviations.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1">
-                    {a.deviations.map((d) => <Badge key={d} tone="warning">{d}</Badge>)}
-                  </div>
-                )}
-                {a.parseNotes && <p className="mt-2 text-xs text-muted">{a.parseNotes}</p>}
-              </>
-            ) : (
-              <p className="text-sm text-muted">Processing…</p>
-            )}
-            <details className="mt-3 text-sm" open={v.quotation!.versions.length > 1}>
-              <summary className="cursor-pointer text-xs font-medium text-brand-600">Revision history ({v.quotation!.versions.length})</summary>
-              <ul className="mt-2 space-y-1">
-                {v.quotation!.versions.map((ver) => (
-                  <li key={ver.id} className={cn("flex flex-wrap items-center gap-2 rounded px-2 py-1 text-xs", ver.id === a?.id && "bg-brand-100")}>
-                    <strong>v{ver.versionNo}</strong> {fmtDateTime(ver.submittedAt)} · {ver.method.toLowerCase()} · {inr(ver.landedCost, false)} <StatusBadge status={ver.parseStatus} />
-                    {ver.source === "BUYER_ENTRY" && <Badge>buyer-entered</Badge>}
-                    {ver.id === a?.id && <Badge tone="brand">active</Badge>}
-                    {ver.docs.map((d) => <a key={d.url} href={d.url} target="_blank" rel="noreferrer" className="link inline-flex items-center gap-1"><FileText className="h-3 w-3" />{d.name}</a>)}
-                  </li>
-                ))}
-              </ul>
-            </details>
-            {canManage && a && (
-              <Button size="sm" variant="ghost" className="mt-2" loading={pending} onClick={() => act(() => reparseQuotation(a.id), "Re-parsed")}>
-                <RotateCw className="h-4 w-4" /> Re-run extraction
-              </Button>
-            )}
-          </Card>
-        );
-      })}
-    </div>
-  );
-}
-
-function Item({ k, v, strong, warn }: { k: string; v: string; strong?: boolean; warn?: boolean }) {
-  return (
-    <div>
-      <dt className="text-xs text-muted">{k}</dt>
-      <dd className={cn(strong && "font-semibold text-brand-800", warn && "text-danger")}>{v}</dd>
-    </div>
-  );
-}
-
 function ApprovalTab({ approvals, canDecide, vendors }: { approvals: ApprovalView[]; canDecide: boolean; vendors: VendorRow[] }) {
   const { pending, act } = useAct();
   const [mode, setMode] = React.useState<"APPROVE" | "CHOOSE_OTHER" | "REJECT" | "RE_RFQ" | null>(null);
   const [comment, setComment] = React.useState("");
   const [vendorId, setVendorId] = React.useState("");
-  if (!approvals.length) return <Card><EmptyState title="Not sent for approval yet" description="Use “Send for approval” on the Comparison tab once you are happy with the recommendation." /></Card>;
+  if (!approvals.length) return <Card><EmptyState title="Not sent for approval yet" description="Use “Send for approval” on the Compare tab once you are happy with the recommendation." /></Card>;
   return (
     <div className="space-y-4">
       {approvals.map((a) => (

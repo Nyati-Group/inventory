@@ -64,7 +64,7 @@ export default async function RfqsPage({ searchParams }: { searchParams: { tab?:
   });
   return (
     <div>
-      <PageHeader title="RFQs & Quotations" description={`${label} — track invitations, parsed quotations, comparisons and approvals.`} />
+      <PageHeader title="RFQs & Quotations" description={`${label} — send RFQs, respond to vendor quotes, compare and approve.`} />
       <RfqList rows={rows} approvals={approvalRows} tab={searchParams.tab ?? "all"} />
     </div>
   );
